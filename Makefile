@@ -1,0 +1,27 @@
+.DEFAULT_GOAL := help
+MATLAB ?= /opt/Polyspace/R2020b/bin/matlab
+JOBS ?= 4
+.PHONY: help check-env verify-sources host test matlab arm reference
+help:
+	@echo "check-env      run host/MATLAB/Xilinx tool probes"
+	@echo "verify-sources verify hashes of local reference inputs"
+	@echo "test           build host library and run host tests"
+	@echo "matlab         run MATLAB GPS reference tests"
+	@echo "arm            cross-compile the control library for E200"
+	@echo "reference      export independent GPS reference vectors"
+check-env:
+	python3 tools/check_env.py --full --matlab "$(MATLAB)"
+verify-sources:
+	python3 tools/verify_sources.py
+host: verify-sources
+	cmake -S . -B build/host -DGNSS_TESTS=ON
+	cmake --build build/host -j$(JOBS)
+test: host
+	ctest --test-dir build/host --output-on-failure
+matlab: reference
+	"$(MATLAB)" -batch "addpath('matlab'); run_all('gps')"
+arm: verify-sources
+	cmake -S . -B build/arm -DCMAKE_TOOLCHAIN_FILE=cmake/arm-linux-gnueabihf.cmake -DGNSS_TESTS=OFF
+	cmake --build build/arm -j$(JOBS)
+reference:
+	python3 tools/export_reference.py

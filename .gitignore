@@ -1,0 +1,35 @@
+# Private FPGA implementation, board constraints and hardware exports.
+/fpga/
+/hardware/
+/reference/e200-board/
+*.v
+*.sv
+*.vhd
+*.vhdl
+*.xdc
+*.xci
+*.bd
+*.bit
+*.xsa
+*.hdf
+*.dcp
+*.ltx
+*.xpr
+
+# Local builds, upstream checkouts and generated data.
+/build/
+/artifacts/
+/images/
+/firmware/build/
+/firmware/linux/
+/firmware/u-boot/
+/firmware/buildroot/
+/firmware/embeddedsw/
+/firmware/device-tree-xlnx/
+/firmware/.source-stamps/
+/firmware/.fetch.lock
+__pycache__/
+*.pyc
+.Xil/
+*.asv
+matlab_crash_dump.*

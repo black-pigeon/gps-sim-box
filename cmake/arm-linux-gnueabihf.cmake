@@ -1,0 +1,8 @@
+set(CMAKE_SYSTEM_NAME Linux)
+set(CMAKE_SYSTEM_PROCESSOR arm)
+if(NOT DEFINED GNSS_ARM_PREFIX)
+    set(GNSS_ARM_PREFIX "/opt/Xilinx/Vitis/2022.2/gnu/aarch32/lin/gcc-arm-linux-gnueabi/bin/arm-linux-gnueabihf-")
+endif()
+set(CMAKE_C_COMPILER "${GNSS_ARM_PREFIX}gcc")
+set(CMAKE_AR "${GNSS_ARM_PREFIX}ar")
+set(CMAKE_RANLIB "${GNSS_ARM_PREFIX}ranlib")

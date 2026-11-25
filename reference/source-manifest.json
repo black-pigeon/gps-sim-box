@@ -1,0 +1,282 @@
+{
+  "schema": 1,
+  "origins": {
+    "fpv_capture": {
+      "reference_path": "/home/wcc/vm_box/fpv_capture",
+      "git_commit": "5b0318bc99cdda4a1cf5314b3dd3d33f43c477aa",
+      "note": "Local ignored board files are pinned by content hashes, not by Git HEAD alone."
+    },
+    "gps-sdr-sim": {
+      "url": "https://github.com/osqzss/gps-sdr-sim",
+      "git_commit": "28ca29a6719475195e3aabd5930c4ed02d67190f",
+      "license": "MIT",
+      "purpose": "Independent algorithm reference and archived navigation fixture; not linked into firmware."
+    }
+  },
+  "files": [
+    {
+      "path": "app/radio_vendor/lib/ad9361/ad9361.c",
+      "sha256": "5baa5df3f367087162f4989ac1a1b1275b92009129cb95cffbf4c5bf2efa2b49",
+      "source": "app/radio/lib/ad9361/ad9361.c",
+      "origin": "fpv_capture"
+    },
+    {
+      "path": "app/radio_vendor/lib/ad9361/ad9361.h",
+      "sha256": "4c05ba356e3c26267b8b52b8dea7263b39232fae7d0f68887447f508635d82fe",
+      "source": "app/radio/lib/ad9361/ad9361.h",
+      "origin": "fpv_capture"
+    },
+    {
+      "path": "app/radio_vendor/lib/ad9361/ad9361_api.c",
+      "sha256": "cb7783d5392d35c2b75fff21eca89f9d9aefcda299314bbc40d02117f40090ec",
+      "source": "app/radio/lib/ad9361/ad9361_api.c",
+      "origin": "fpv_capture"
+    },
+    {
+      "path": "app/radio_vendor/lib/ad9361/ad9361_api.h",
+      "sha256": "35fd9f460a1591225a8f69c2d9762b0e34a1b7918fc62d4e0a5b34f2bcc10a41",
+      "source": "app/radio/lib/ad9361/ad9361_api.h",
+      "origin": "fpv_capture"
+    },
+    {
+      "path": "app/radio_vendor/lib/ad9361/ad9361_conv.c",
+      "sha256": "eb504ec5a2e109f3c83af8ac8013f223473219e486fb4a49ea4c28fc7d87a33e",
+      "source": "app/radio/lib/ad9361/ad9361_conv.c",
+      "origin": "fpv_capture"
+    },
+    {
+      "path": "app/radio_vendor/lib/ad9361/ad9361_util.c",
+      "sha256": "0c8e5889fc3b3233d48eaa2aa636824a525754a2e250c795bb39771c0709593a",
+      "source": "app/radio/lib/ad9361/ad9361_util.c",
+      "origin": "fpv_capture"
+    },
+    {
+      "path": "app/radio_vendor/lib/ad9361/ad9361_util.h",
+      "sha256": "b14badb1184851857e1b4cb1b6cd00667bcc6b8b4d83e3c58a826c2db3855826",
+      "source": "app/radio/lib/ad9361/ad9361_util.h",
+      "origin": "fpv_capture"
+    },
+    {
+      "path": "app/radio_vendor/lib/ad9361/app_config.h",
+      "sha256": "d7c22f7e2869c4cc1c5557a6d102a27bf691c6fd681d905f9b8e9023b4043c17",
+      "source": "app/radio/lib/ad9361/app_config.h",
+      "origin": "fpv_capture"
+    },
+    {
+      "path": "app/radio_vendor/lib/ad9361/axi_adc_core.c",
+      "sha256": "bfa15132ed5a4830a9fbf61a239c0070c3717d061aa432278201d03b70e4e19e",
+      "source": "app/radio/lib/ad9361/axi_adc_core.c",
+      "origin": "fpv_capture"
+    },
+    {
+      "path": "app/radio_vendor/lib/ad9361/axi_adc_core.h",
+      "sha256": "a85e97b40c51de89ceaa34f21b53e9765d850a1f414182b65d81d19f17ed5649",
+      "source": "app/radio/lib/ad9361/axi_adc_core.h",
+      "origin": "fpv_capture"
+    },
+    {
+      "path": "app/radio_vendor/lib/ad9361/axi_dac_core.c",
+      "sha256": "a7d93e0467727ba542c18679f208d2a4947d1bdb7c6c22a351caa31cc1eca2dd",
+      "source": "app/radio/lib/ad9361/axi_dac_core.c",
+      "origin": "fpv_capture"
+    },
+    {
+      "path": "app/radio_vendor/lib/ad9361/axi_dac_core.h",
+      "sha256": "dd759f4b24a080cf171e98c6cf4a0254a27cd17aaba6703ab76ab09e287a4a54",
+      "source": "app/radio/lib/ad9361/axi_dac_core.h",
+      "origin": "fpv_capture"
+    },
+    {
+      "path": "app/radio_vendor/lib/ad9361/common.h",
+      "sha256": "fba6e21c344218c0e1ad1385e3877e15e948ad909009309f5fbfc729b801db63",
+      "source": "app/radio/lib/ad9361/common.h",
+      "origin": "fpv_capture"
+    },
+    {
+      "path": "app/radio_vendor/lib/ad9361/delay.c",
+      "sha256": "0889f3b6118fa10c842c7a3938ebbea5876caf54447ec86dc732a680c92a41f2",
+      "source": "app/radio/lib/ad9361/delay.c",
+      "origin": "fpv_capture"
+    },
+    {
+      "path": "app/radio_vendor/lib/ad9361/parameters.h",
+      "sha256": "72510352175432a8141ffa36bc4653a5f5e548ba21a32e3c1ea954d739a77529",
+      "source": "app/radio/lib/ad9361/parameters.h",
+      "origin": "fpv_capture"
+    },
+    {
+      "path": "app/radio_vendor/lib/linux_platform/linux_gpio.c",
+      "sha256": "bfe444deb9201b31c031ce9f71d161d94222d8d13109f295327d0cdcd65d36c8",
+      "source": "app/radio/lib/linux_platform/linux_gpio.c",
+      "origin": "fpv_capture"
+    },
+    {
+      "path": "app/radio_vendor/lib/linux_platform/linux_gpio.h",
+      "sha256": "69121b5419da643f196b4ca4385d1830d6939dfeb074c6c1cbdab297c9b56143",
+      "source": "app/radio/lib/linux_platform/linux_gpio.h",
+      "origin": "fpv_capture"
+    },
+    {
+      "path": "app/radio_vendor/lib/no_os/no_os_axi_io.h",
+      "sha256": "3cad14ea7d456aff539d9e0829d14aa61e014d9fdf954167204e7e31f1e45b06",
+      "source": "app/radio/lib/no_os/no_os_axi_io.h",
+      "origin": "fpv_capture"
+    },
+    {
+      "path": "app/radio_vendor/lib/no_os/no_os_delay.h",
+      "sha256": "3444509cf66b5a3b712488d172a4c741cf94e742b1c3d739dc3903ea084cf164",
+      "source": "app/radio/lib/no_os/no_os_delay.h",
+      "origin": "fpv_capture"
+    },
+    {
+      "path": "app/radio_vendor/lib/no_os/no_os_error.h",
+      "sha256": "706ca7ec2cb9d87c75b0fe77f968ba5d7489f1f62c5307db32b1312115d3b5cf",
+      "source": "app/radio/lib/no_os/no_os_error.h",
+      "origin": "fpv_capture"
+    },
+    {
+      "path": "app/radio_vendor/lib/no_os/no_os_gpio.c",
+      "sha256": "126c6723b09b532fdc7566296b431ba8c69df7e9949f323fe9d7285273ac81d0",
+      "source": "app/radio/lib/no_os/no_os_gpio.c",
+      "origin": "fpv_capture"
+    },
+    {
+      "path": "app/radio_vendor/lib/no_os/no_os_gpio.h",
+      "sha256": "5d9bdfd9a328cfd91986c754046a47cbd35c9def27450f64f32db29fafaed38d",
+      "source": "app/radio/lib/no_os/no_os_gpio.h",
+      "origin": "fpv_capture"
+    },
+    {
+      "path": "app/radio_vendor/lib/no_os/no_os_spi.c",
+      "sha256": "e62f3595a404d00d5c906194c6018c782b8632887160577d5c163b362b68d6c8",
+      "source": "app/radio/lib/no_os/no_os_spi.c",
+      "origin": "fpv_capture"
+    },
+    {
+      "path": "app/radio_vendor/lib/no_os/no_os_spi.h",
+      "sha256": "5dc7c6250277badfdf41c9ee42f722fb0ec38e6d6590d786a57939a4b2ccd000",
+      "source": "app/radio/lib/no_os/no_os_spi.h",
+      "origin": "fpv_capture"
+    },
+    {
+      "path": "app/radio_vendor/lib/no_os/no_os_util.c",
+      "sha256": "27503364898d6c3c97b1f9cc7b9533facdf433e30127b3d111b8ce002b12e636",
+      "source": "app/radio/lib/no_os/no_os_util.c",
+      "origin": "fpv_capture"
+    },
+    {
+      "path": "app/radio_vendor/lib/no_os/no_os_util.h",
+      "sha256": "3da86a645b60f391b78c3328a157b7e43c335bb4996dcab022964b5ae7e3ecd6",
+      "source": "app/radio/lib/no_os/no_os_util.h",
+      "origin": "fpv_capture"
+    },
+    {
+      "path": "app/radio_vendor/lib/platform/e200_ad9361_defaults.c",
+      "sha256": "358eee7ed8a9a2d98a28d255d7b6429ef1fdacb68358bb005db4b83f623c6d6e",
+      "source": "app/radio/lib/platform/e200_ad9361_defaults.c",
+      "origin": "fpv_capture"
+    },
+    {
+      "path": "app/radio_vendor/e200_radio.c",
+      "sha256": "29a2f94700ab07da9a98bd75229f8bdcac25ab806f8cf02b97f1140c599fc412",
+      "source": "app/radio/e200_radio.c",
+      "origin": "fpv_capture"
+    },
+    {
+      "path": "app/radio_vendor/e200_ad9361_config.c",
+      "sha256": "be15782e354cd23f8386d0626078ff262f58a7096461339a28d19a42f17eb685",
+      "source": "app/radio/e200_ad9361_config.c",
+      "origin": "fpv_capture"
+    },
+    {
+      "path": "app/radio_vendor/fpv_board.c",
+      "sha256": "6810b7cfa2de9ae1c757d9954431875111c4f51c271852f728665909dcdb4493",
+      "source": "app/radio/fpv_board.c",
+      "origin": "fpv_capture"
+    },
+    {
+      "path": "app/radio_vendor/include/e200_ad9361_config.h",
+      "sha256": "de0b227ad0f2d10212999a264f93f1ef52f66966e97e21be194504ca945305ac",
+      "source": "app/radio/include/e200_ad9361_config.h",
+      "origin": "fpv_capture"
+    },
+    {
+      "path": "app/radio_vendor/include/e200_ad9361_defaults.h",
+      "sha256": "d9077eac84a2361281f3d524472a62cf7ae10728810558bd1282470f4de68b8a",
+      "source": "app/radio/include/e200_ad9361_defaults.h",
+      "origin": "fpv_capture"
+    },
+    {
+      "path": "app/radio_vendor/include/e200_radio.h",
+      "sha256": "98349961164aca040730ade3aca6d065224d8e00976b1a8caae3c95a89bd97cb",
+      "source": "app/radio/include/e200_radio.h",
+      "origin": "fpv_capture"
+    },
+    {
+      "path": "app/radio_vendor/include/fpv_board.h",
+      "sha256": "889b4b7e1185b5d3a8a4f81027bd4448323d93ecb116bfac074ad27fac1faadd",
+      "source": "app/radio/include/fpv_board.h",
+      "origin": "fpv_capture"
+    },
+    {
+      "path": "app/radio_vendor/include/fpv_frontend.h",
+      "sha256": "64bcb22721b2c8fe3f581597f81076fb84fc7344c7d85f2780894cc65d2761d2",
+      "source": "app/radio/include/fpv_frontend.h",
+      "origin": "fpv_capture"
+    },
+    {
+      "path": "app/radio_vendor/include/fpv_radio.h",
+      "sha256": "5e81c15b6c17adda36bcb9b3c8ed145abe4508ee0663c91353f7a476ee6f53ed",
+      "source": "app/radio/include/fpv_radio.h",
+      "origin": "fpv_capture"
+    },
+    {
+      "path": "firmware/versions.mk",
+      "sha256": "9d67765b06aab18d7980bfc28a061f006032ed1b3b5e36ee3779cdd5f4d4026a",
+      "source": "firmware/versions.mk",
+      "origin": "fpv_capture"
+    },
+    {
+      "path": "firmware/sources.lock.json",
+      "sha256": "7cd0e4c53f3fdd66bb333e7b28dd8f0ab8a3fa4cf37a5d7616c1ef8536ff7299",
+      "source": "firmware/sources.lock.json",
+      "origin": "fpv_capture"
+    },
+    {
+      "path": "firmware/board/e200/u-boot/zynq-e200.dts",
+      "sha256": "aeaa58143d281bac55b9ad0952b99cafe2ea7d5d46f387c8d512694a0cb26ad7",
+      "source": "firmware/board/e200/u-boot/zynq-e200.dts",
+      "origin": "fpv_capture"
+    },
+    {
+      "path": "firmware/board/e200/u-boot/fragment.config",
+      "sha256": "4fff69d4540b5feaec930794180b7dd899d8dbd722e082cd691dbe9a4895c3b4",
+      "source": "firmware/board/e200/u-boot/fragment.config",
+      "origin": "fpv_capture"
+    },
+    {
+      "path": "reference/gps-sdr-sim/LICENSE",
+      "sha256": "2b86db3a43c3c762ea7a409bac912ce8064afa509820b7e42fc615b391d72a87",
+      "source": "LICENSE",
+      "origin": "gps-sdr-sim"
+    },
+    {
+      "path": "reference/gps-sdr-sim/brdc0010.22n",
+      "sha256": "7db04513dd2d0e13c0ee20cb4eaa8f71e5a28ab58b65c9b5b789f86eeab436cd",
+      "source": "brdc0010.22n",
+      "origin": "gps-sdr-sim"
+    },
+    {
+      "path": "reference/gps-sdr-sim/gpssim.c",
+      "sha256": "e1707b112d9f5291b06b95ab5af17e1b83c9399e35ccb968467db4f282437b24",
+      "source": "gpssim.c",
+      "origin": "gps-sdr-sim"
+    },
+    {
+      "path": "reference/gps-sdr-sim/gpssim.h",
+      "sha256": "093c341c6045bbfacc70df20ef7dc0f1a63e88741606808b44fe7463f2862fe4",
+      "source": "gpssim.h",
+      "origin": "gps-sdr-sim"
+    }
+  ]
+}

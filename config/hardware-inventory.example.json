@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "status": "template_not_measured",
+  "board": {
+    "family": "ANTSDR E200",
+    "rf_ic": "AD9361",
+    "confirmed_by": "user",
+    "pcb_revision": null,
+    "serial_number": null,
+    "reference_clock_hz_measured": null,
+    "reference_clock_source": null,
+    "tx_connector_verified": null,
+    "tx_route_evidence": null
+  },
+  "dut": {
+    "model": "u-blox MAX-M8Q",
+    "confirmed_by": "user",
+    "ordering_code": null,
+    "mon_ver_raw_file": null,
+    "software_version": null,
+    "protocol_version": null,
+    "cfg_gnss_raw_file": null,
+    "current_constellations": null,
+    "serial_device": null,
+    "baud_rate": null,
+    "antenna_bias_v_measured": null
+  },
+  "fixture": {
+    "shielding_setup": null,
+    "cable_loss_db_at_l1": null,
+    "cable_loss_db_at_b1i": null,
+    "fixed_attenuation_db": null,
+    "dc_block_verified": null,
+    "dut_input_reference_plane": null,
+    "calibration_record": null
+  },
+  "evidence": {
+    "operator": null,
+    "measured_at": null,
+    "instrument_ids": []
+  }
+}

@@ -1,0 +1,44 @@
+# 构建与验证
+
+在 `/home/wcc/vm_box/gps_sim` 下执行。默认 `make` 仅显示帮助，不编译镜像、不访问硬件。
+
+Git 仓库暂不提供 `fpga/`、`hardware/` 和 `reference/e200-board/`。这三处保留在本地并被忽略，公开依赖清单不引用其中的文件；以下软件/模型命令可以在只包含 Git 可提交文件的源码副本中执行。
+
+```sh
+make check-env       # 实际探测本机工具并写 artifacts/m0/environment.json
+make verify-sources  # 核对导入文件 SHA256
+make test            # 主机编译和 CTest/Python 测试
+make arm             # ARM 控制库交叉编译
+make matlab          # 独立参考向量 + MATLAB 全部当前 GPS 基础测试
+```
+
+当前 `make arm` 的结果是 `build/arm/app/libgnss-ad9361.a`，不是可下载固件。尚无 `make firmware`/`make fpga` 的实现，不能把原 FPV XSA 或 bitstream 当成 GNSS 硬件输入。
+
+当前 `synth_float` 是单星、短段、未滤波数学原语，导航符号由调用方提供。整数 Hz 自动约分为精确采样率比；非整数 Hz 必须显式提供 `code_rate_ratio`／`carrier_rate_ratio=[整数分子 整数分母]`，并与 Hz 字段一致。模型对绝对样本编号乘约分后分子的结果施加 `2^52` 上限；超限报错，不代表已实现长期运行的定点 NCO。未来场景调度与定点模型另行实现。
+
+`make reference` 编译项目内的 MIT GPS-SDR-SIM 测试适配器，在 `build/reference/gps-reference.json` 输出 32 个完整 C/A 码和 96 个卫星状态。适配器从不进入固件。`make matlab` 自动调用这个步骤，支持新拷贝工程离线执行。
+
+MATLAB R2020b 路径可通过 `make MATLAB=/absolute/path/to/matlab matlab` 替换。环境检查也使用同一变量。当前模型使用基础 MATLAB 数学功能，不依赖 GNSS 高版本示例、Communications 或 Fixed-Point 函数。
+
+默认 ARM 工具链为 Vitis 2022.2 的 `arm-linux-gnueabihf-`，可显式指定：
+
+```sh
+cmake -S . -B build/arm-custom \
+  -DCMAKE_TOOLCHAIN_FILE=cmake/arm-linux-gnueabihf.cmake \
+  -DGNSS_ARM_PREFIX=/path/to/bin/arm-linux-gnueabihf- \
+  -DGNSS_TESTS=OFF
+cmake --build build/arm-custom -j4
+```
+
+生成目录：
+
+| 路径 | 内容 |
+| --- | --- |
+| `build/host` | 主机构建及测试二进制 |
+| `build/arm` | ARM 目标静态库和对象 |
+| `build/reference` | 独立对照程序和生成向量 |
+| `build/matlab-tests` | 无效文件测试的临时输入 |
+| `artifacts/m0` | 环境、独立构建日志和结果 |
+| `artifacts/m1` | MATLAB 数值比较结果 |
+
+这些生成物已从 Git 忽略；算法、小型测试输入、许可证和来源清单保留在源码树。固件上游源码将按锁文件下载到项目自己的 `firmware/` 子目录，不借用 `fpv_capture/firmware/` 的工作树。
