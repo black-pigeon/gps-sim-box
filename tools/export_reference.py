@@ -27,7 +27,9 @@ def main():
     data['fixture_sha256'] = hashlib.sha256(fixture.read_bytes()).hexdigest()
     output = target/'gps-reference.json'
     output.write_text(json.dumps(data, indent=2)+'\n')
-    print(f"Exported {len(data['ca'])} full C/A periods and {len(data['states'])} satellite states: {output}")
+    print(f"Exported {len(data['ca'])} full C/A periods, {len(data['states'])} satellite states, "
+          f"{len(data['lnav_words'])} LNAV words and {len(data['ephemeris_payloads'])} "
+          f"subframe layouts: {output}")
 
 
 if __name__ == '__main__':

@@ -10,6 +10,19 @@ switch group
         test_rinex_invalid();
         test_range();
         test_synth();
+        report=struct('schema',1,'matlab_version',version, ...
+            'generated_at_local',datestr(now,30));
+        report.quantization=test_quantize();
+        report.word=test_lnav_word();
+        report.ephemeris=test_lnav_ephemeris();
+        report.constraints=test_lnav_constraints();
+        root=fileparts(here);
+        ref=jsondecode(fileread(fullfile(root,'build/reference/gps-reference.json')));
+        report.reference=ref.provenance;report.fixture_sha256=ref.fixture_sha256;
+        out=fullfile(root,'artifacts/m1');if ~exist(out,'dir'),mkdir(out);end
+        fid=fopen(fullfile(out,'gps-navigation-comparison.json'),'w');
+        assert(fid>=0);cleanup=onCleanup(@() fclose(fid));
+        fprintf(fid,'%s\n',jsonencode(report));
     otherwise
         error('gnss:UnsupportedTestGroup','Test group is not implemented: %s',group);
 end

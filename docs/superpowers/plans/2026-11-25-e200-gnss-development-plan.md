@@ -112,7 +112,14 @@ void gnss_radio_close(struct gnss_radio *radio);
 
 ### T02：MATLAB GPS 浮点参考模型
 
-2026-11-25 部分实现：已固定历史星历与独立参考、完成 C/A、GPST、RINEX2、轨道/钟差、真空传播和短段单星 IQ。下面复合条目还包含 LNAV、广播量化、完整场景和频谱验证，未满足全部条件，保留未勾选。
+2026-11-25 部分实现：已固定历史星历与独立参考、完成 C/A、GPST、RINEX2、轨道/钟差、真空传播、短段单星 IQ、广播量化及 LNAV SF1–3。下面复合条目仍包含完整电文/场景和频谱验证，未满足全部条件，保留未勾选。
+
+本次增量单列，避免误记 T02 完成：
+
+- [x] 广播量化/物理回读及逐字段元数据；422 条归档星历回归。
+- [x] LNAV 字编码/校验、前字状态和数据反相；232 个独立向量与错误注入。
+- [x] 连续 SF1–3、HOW/周边界、明确 fit/AODO；独立字段布局和 CEI 非法组合回归。
+- [ ] SF4/5、完整导航帧、位流/传播时间接合与多星场景。
 
 **新增：** `matlab/+gnss/{read_rinex_nav,gps_time,sat_state,range_model,gps_ca,gps_lnav,synth_float}.m`、`matlab/tests/test_gps.m`、`matlab/run_all.m`、`scenarios/gps_static.json`。
 **输入：** 规范化星历、位置和指定历元；**输出：** 卫星状态、时延、多普勒、电文、IQ 真值和元数据。

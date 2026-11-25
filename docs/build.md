@@ -16,7 +16,9 @@ make matlab          # 独立参考向量 + MATLAB 全部当前 GPS 基础测试
 
 当前 `synth_float` 是单星、短段、未滤波数学原语，导航符号由调用方提供。整数 Hz 自动约分为精确采样率比；非整数 Hz 必须显式提供 `code_rate_ratio`／`carrier_rate_ratio=[整数分子 整数分母]`，并与 Hz 字段一致。模型对绝对样本编号乘约分后分子的结果施加 `2^52` 上限；超限报错，不代表已实现长期运行的定点 NCO。未来场景调度与定点模型另行实现。
 
-`make reference` 编译项目内的 MIT GPS-SDR-SIM 测试适配器，在 `build/reference/gps-reference.json` 输出 32 个完整 C/A 码和 96 个卫星状态。适配器从不进入固件。`make matlab` 自动调用这个步骤，支持新拷贝工程离线执行。
+`make reference` 编译项目内的 MIT GPS-SDR-SIM 测试适配器，在 `build/reference/gps-reference.json` 输出 32 个完整 C/A 码、96 个卫星状态、232 个 LNAV 字和一组 SF1–3 字段布局。字段布局测试不把参考程序的截断量化、硬编码状态或 SF4/5 作为规范真值。适配器从不进入固件。`make matlab` 自动调用这个步骤，支持新拷贝工程离线执行。
+
+全部 GPS 测试通过后输出 `artifacts/m1/gps-model-comparison.json` 和 `artifacts/m1/gps-navigation-comparison.json`，后者记录量化差值、独立向量数、子帧范围、非法/合法组合数、MATLAB 版本和参考数据哈希。旧报告不能替代本次命令退出成功。LNAV API、显式状态选项及尚缺能力见 `docs/gps-reference-contract.md`。
 
 MATLAB R2020b 路径可通过 `make MATLAB=/absolute/path/to/matlab matlab` 替换。环境检查也使用同一变量。当前模型使用基础 MATLAB 数学功能，不依赖 GNSS 高版本示例、Communications 或 Fixed-Point 函数。
 
