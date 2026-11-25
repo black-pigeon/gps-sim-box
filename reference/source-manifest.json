@@ -11,6 +11,12 @@
       "git_commit": "28ca29a6719475195e3aabd5930c4ed02d67190f",
       "license": "MIT",
       "purpose": "Independent algorithm reference and archived navigation fixture; not linked into firmware."
+    },
+    "multi-sdr-gps-sim": {
+      "url": "https://github.com/Mictronics/multi-sdr-gps-sim.git",
+      "git_commit": "81e4b546ad842667b3882838ecc0778f4b99aac2",
+      "license": "MIT",
+      "purpose": "Pinned unmodified navigation-message C implementation reused by offline reference adapter; other modules assessed for later PS integration."
     }
   },
   "files": [
@@ -277,6 +283,42 @@
       "sha256": "093c341c6045bbfacc70df20ef7dc0f1a63e88741606808b44fe7463f2862fe4",
       "source": "gpssim.h",
       "origin": "gps-sdr-sim"
+    },
+    {
+      "path": "reference/multi-sdr-gps-sim-core/LICENSE",
+      "sha256": "cc63c99df60a725788e6c3c5b89227f8a8cade3de6ad521e3d34d8a9def2121e",
+      "source": "LICENSE",
+      "origin": "multi-sdr-gps-sim"
+    },
+    {
+      "path": "reference/multi-sdr-gps-sim-core/gps.h",
+      "sha256": "a299090fb294d28adb96fa1319aaf87c0d2fe605f71d4888086eb6e07b886e94",
+      "source": "gps.h",
+      "origin": "multi-sdr-gps-sim"
+    },
+    {
+      "path": "reference/multi-sdr-gps-sim-core/almanac.h",
+      "sha256": "edbec37d8602f95503241bc23a3be1fa55997f555368095bc06a8b4c19e7f2df",
+      "source": "almanac.h",
+      "origin": "multi-sdr-gps-sim"
+    },
+    {
+      "path": "reference/multi-sdr-gps-sim-core/navmsg.h",
+      "sha256": "36c8bb00b2d47495a3432d9d60dd719535cde9a75b151677fe11dbf1642ea9f2",
+      "source": "navmsg.h",
+      "origin": "multi-sdr-gps-sim"
+    },
+    {
+      "path": "reference/multi-sdr-gps-sim-core/orbit.h",
+      "sha256": "6f9e2f9bd1b912f070368445bfbc7d3292703edfc396ea2ba02881a564534497",
+      "source": "orbit.h",
+      "origin": "multi-sdr-gps-sim"
+    },
+    {
+      "path": "reference/multi-sdr-gps-sim-core/navmsg.c",
+      "sha256": "209504fde24f211c1fa577a67505ea5eb6a2d53e042d3e71f9191faa9d63ad54",
+      "source": "navmsg.c",
+      "origin": "multi-sdr-gps-sim"
     }
   ]
 }

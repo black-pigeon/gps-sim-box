@@ -2,7 +2,7 @@
 
 本项目在 2026-11-25 从 `fpv_capture` 导入最小控制库和板级参考，固定参考仓库 HEAD 为 `5b0318bc99cdda4a1cf5314b3dd3d33f43c477aa`。该仓库的 FPGA/XDC 文件部分受忽略规则影响，逐文件 SHA256 是必需证据。
 
-公开依赖清单保存在 `reference/source-manifest.json`，当前 44 个输入文件。验证入口为 `make verify-sources`，只读取项目内文件，不读取参考目录。另有 3 个 FPGA 板级约束保留在本地，其独立清单位于被忽略的 `reference/e200-board/source-manifest.json`；不作为公开软件构建的必需输入。来源地址是元数据，不是构建路径。
+公开依赖清单保存在 `reference/source-manifest.json`，当前 50 个输入文件。验证入口为 `make verify-sources`，只读取项目内文件，不读取参考目录。另有 3 个 FPGA 板级约束保留在本地，其独立清单位于被忽略的 `reference/e200-board/source-manifest.json`；不作为公开软件构建的必需输入。来源地址是元数据，不是构建路径。
 
 | 目录 | 用途 | 修改方式 |
 | --- | --- | --- |
@@ -29,3 +29,5 @@ ADI 文件保留原有版权和许可头。其中部分许可要求在 ADI 器�
 最终固件源、驱动、板级配置、FPGA 工程和产物将继续落在本项目中。`/opt/Polyspace` 和 `/opt/Xilinx` 是工具安装，不是隐含的项目源码依赖。
 
 规范资料另见 `reference/specifications.json`：7 份官方 PDF 的来源、版本和内容哈希独立于代码导入清单记录。PDF/提取文本保存在忽略的 `build/document-cache/`；不作为软件构建必需依赖，也不随源码再分发。
+
+新增multi-sdr-gps-sim的6个固定文件由同一清单校验，MIT声明完整保留；直接C复用方式、适配差异和后续模块路线见 `multi-sdr-reuse.md`。用户提供的可变参考checkout保持只读且忽略，不是构建依赖。

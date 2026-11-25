@@ -27,9 +27,20 @@ def main():
     data['fixture_sha256'] = hashlib.sha256(fixture.read_bytes()).hexdigest()
     output = target/'gps-reference.json'
     output.write_text(json.dumps(data, indent=2)+'\n')
+    multi = target/'export-multi-nav'
+    subprocess.run(['cc', '-std=c11', '-O2',
+                    str(ROOT/'tests/reference/export_multi_nav.c'),
+                    str(ROOT/'reference/multi-sdr-gps-sim-core/navmsg.c'),
+                    '-lm', '-o', str(multi)], check=True)
+    run = subprocess.run([str(multi)], check=True, capture_output=True, text=True)
+    pages = json.loads(run.stdout)
+    pages['provenance'] = manifest['origins']['multi-sdr-gps-sim']
+    (target/'multi-nav-reference.json').write_text(json.dumps(pages, indent=2)+'\n')
     print(f"Exported {len(data['ca'])} full C/A periods, {len(data['states'])} satellite states, "
           f"{len(data['lnav_words'])} LNAV words and {len(data['ephemeris_payloads'])} "
           f"ephemeris layouts, {len(data['page_subframes'])} SF4/5 chains: {output}")
+    print(f"Exported {len(pages['almanacs'])} multi-SDR almanacs and 3 UTC/health pages: "
+          f"{target/'multi-nav-reference.json'}")
 
 
 if __name__ == '__main__':

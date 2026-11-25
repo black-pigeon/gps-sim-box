@@ -2,6 +2,8 @@
 /fpga/
 /hardware/
 /reference/e200-board/
+# User-provided reference checkout; reproducible subset is pinned separately.
+/reference/multi-sdr-gps-sim/
 *.v
 *.sv
 *.vhd

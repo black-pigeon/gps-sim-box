@@ -1,6 +1,8 @@
-function ephemerides = read_rinex_nav(path)
+function [ephemerides,header] = read_rinex_nav(path)
 %READ_RINEX_NAV Strict GPS-only RINEX 2 navigation reader.
 % Calendar fields in this format are GPST, not UTC. No leap-second addition.
+% Optional header records remain [] when absent; future leap events and
+% almanac data are not present in this format and are never fabricated.
 fid=fopen(path,'r');
 if fid<0,error('gnss:InputFile','Cannot open navigation file: %s',path);end
 cleanup=onCleanup(@() fclose(fid));
@@ -13,8 +15,13 @@ if ~isreal(version) || ~isfinite(version) || version<2 || version>=3 || ~contain
     error('gnss:RinexFormat','Only GPS RINEX 2 navigation files are supported');
 end
 header_done=false;
+header=struct('schema',1,'version',version,'source_path',char(path), ...
+    'ion_alpha',[],'ion_beta',[],'utc',[],'leap_seconds',[]);
 for k=1:1000
-    if contains(line,'END OF HEADER'),header_done=true;break;end
+    if numel(line)<60,error('gnss:RinexHeader','Truncated header record');end
+    label=strtrim(line(61:end));
+    if strcmp(label,'END OF HEADER'),header_done=true;break;end
+    header=header_record(header,line,label);
     line=fgetl(fid); if ~ischar(line),break;end
 end
 if ~header_done,error('gnss:RinexHeader','Missing END OF HEADER');end
@@ -74,6 +81,41 @@ while true
     end
 end
 if isempty(ephemerides),error('gnss:RinexEmpty','No GPS records found');end
+end
+
+function h=header_record(h,line,label)
+switch label
+    case {'ION ALPHA','ION BETA'}
+        key='ion_alpha';if strcmp(label,'ION BETA'),key='ion_beta';end
+        if ~isempty(h.(key)),error('gnss:RinexHeader','Duplicate %s',label);end
+        values=zeros(1,4);
+        for k=1:4,values(k)=header_number(line(3+12*(k-1):14+12*(k-1)));end
+        h.(key)=values;
+    case 'DELTA-UTC: A0,A1,T,W'
+        if ~isempty(h.utc),error('gnss:RinexHeader','Duplicate UTC record');end
+        a0=header_number(line(4:22));a1=header_number(line(23:41));
+        tot=header_number(line(42:50));week=header_number(line(51:59));
+        if tot~=fix(tot) || tot<0 || tot>=604800 || week~=fix(week) || week<0 || week>1e6
+            error('gnss:RinexHeader','Invalid full UTC week or reference time');
+        end
+        h.utc=struct('a0',a0,'a1',a1,'tot',tot,'week',week);
+    case 'LEAP SECONDS'
+        if ~isempty(h.leap_seconds),error('gnss:RinexHeader','Duplicate leap record');end
+        value=header_number(line(1:6));
+        if value~=fix(value) || value < -128 || value>127
+            error('gnss:RinexHeader','Invalid leap seconds');
+        end
+        h.leap_seconds=value;
+end
+end
+
+function value=header_number(text)
+token=strrep(strrep(strtrim(text),'D','E'),'d','E');
+if isempty(regexp(token,'^[+-]?(\d+(\.\d*)?|\.\d+)([Ee][+-]?\d+)?$','once'))
+    error('gnss:RinexHeader','Invalid header number syntax');
+end
+value=str2double(token);
+if ~isreal(value) || ~isfinite(value),error('gnss:RinexHeader','Non-finite header number');end
 end
 
 function values=fields(line,first,count,optional)

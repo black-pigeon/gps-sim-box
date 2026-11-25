@@ -9,6 +9,15 @@ words=zeros(5,10,'uint32');data=words;
 words(1:3,:)=first;data(1:3,:)=source;
 pages={page4,page5};
 for sf=4:5
+    p=pages{sf-3};
+    if isfield(p,'validity')
+        first=gnss.gps_time(t.week,t.tow+6*(sf-1));last=gnss.gps_time(t.week,t.tow+6*sf);
+        v=p.validity;
+        if (first.week-v.start_time.week)*604800+first.tow-v.start_time.tow<0 ...
+                || (last.week-v.end_time.week)*604800+last.tow-v.end_time.tow>0
+            error('gnss:LnavValidity','Page does not cover the complete6second transmission');
+        end
+    end
     data(sf,1)=source(1,1);
     data(sf,2)=uint32(mod(t.tow+6*sf,604800)/6*128 ...
         +double(options.alert)*64+double(options.anti_spoof)*32+sf*4);

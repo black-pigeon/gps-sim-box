@@ -1,6 +1,6 @@
 # GPS 浮点参考与电文开发约定
 
-状态：T02 部分实现。已有广播量化、LNAV 字编码/校验、SF1–3、显式 SF4/5 页面校验、整帧/位流编排及信号时间查询。尚缺历书/UTC等页面正文生成和场景引擎。基于已归档 IS-GPS-200N 和两份修订，完整文档版本/哈希见 `reference/specifications.json`。
+状态：T02 部分实现。已有广播量化、LNAV 字编码/校验、SF1–3、显式 SF4/5 页面校验、整帧/位流编排及信号时间查询。已增加历书/电离层/UTC/健康配置正文编码；尚缺真实历书导入、其他SF4页策略和场景引擎。基于已归档 IS-GPS-200N 和两份修订，完整文档版本/哈希见 `reference/specifications.json`。
 
 ## 数据与时间
 
@@ -54,7 +54,7 @@ state = gnss.sat_state(back,gnss.gps_time(e.week,e.toe+1));
 
 `payload` 对应 word 3–10 的24位源数据，不含校验位，含 Data ID/SV ID；word 10 的最后两位输入必须为0，随后由字编码器求解。当前仅支持 Data ID 2（二进制01）。历书页允许其指定的 SV ID 或 dummy ID 0，其他页面必须使用表20-V的指定ID。dummy 的182位正文按§20.3.3.5.1.2交替，验证器接受两种交替初相。
 
-页面记录可编辑，因此 frame/stream 在使用时会重新验证，不把构造记录时的检查当作永久保证。页面的历书轨道、健康、UTC、闰秒、NMCT等语义不由这个结构验证器担保。当前测试使用明确标为合成的正文，只证明编排和校验正确；不得把测试页面送入实际定位验收。未来正文编码器独立实现并提供其有效性证据。
+页面记录可编辑，因此 frame/stream 在使用时会重新验证，不把构造记录时的检查当作永久保证。页面的历书轨道、健康、UTC、闰秒、NMCT等语义不由这个结构验证器担保。原编排测试使用合成正文；新语义测试增加独立C和字面位布局对照；不得把测试页面送入实际定位验收。专用语义编码器另有字段、布局及一致性验证，但不保证输入的实际物理有效性。
 
 `pages4`/`pages5` 必须完整提供25个页面，cell索引等于页号；`first_page` 来自调用方，不从 TOW 或 UTC 猜测。页号按25循环，跨GPS周时继续递增。一次调用只使用一份星历，不在内部自动切换过期星历，也不循环旧数据。`stream.bits`/`signs` 中0位映射到+1，1位映射到−1；`end_time` 为排他边界。
 
@@ -82,4 +82,16 @@ state = gnss.sat_state(back,gnss.gps_time(e.week,e.toe+1));
 
 页面字链使用独立C校验器生成50个SF4/5合成参考；26帧流测试覆盖整个25页周期及回绕。测试还覆盖查询前一ULP/终点/终点前一ULP，确认不会越界或丢掉最后有效时刻。
 
-下一步实现 SF4/5 正文语义并建立输入来源，再把当前信号时间查询与短 IQ 原语接合，最后形成多星场景。候选采样率尚需定点/滤波预算；此阶段不冻结 PL ABI、地址或可综合实现。
+下一步优先复用SEM读取及C电文核心，建立真实历书来源和剩余SF4页策略，再把信号时间查询与短IQ原语接合，形成多星场景。候选采样率尚需定点/滤波预算；此阶段不冻结 PL ABI、地址或可综合实现。
+
+## 语义页面输入契约
+
+- `[e,header]=read_rinex_nav(path)`保持单输出兼容。header含`schema,version,source_path,ion_alpha,ion_beta,utc,leap_seconds`。可选记录按固定列解析，支持D/d指数；重复、缺失数值、复数和非有限值拒绝。整组缺失保持`[]`；`utc`含`a0,a1,tot,week`，保留完整GPS周。
+- `[page,back]=gps_lnav_iono_utc(header,leap,validity)`生成SF4页18。全部头信息和`leap.{week,dn,delta_tlsf}`必须显式提供；没有闰秒变化也如此。week为完整周，dn为1..7；系数按表20-IX/X量化，电离层系数用半圆模型单位，不乘π。back只替换量化后的header字段，保留来源信息。
+- `[page,back]=gps_lnav_almanac(a,validity)`生成对应SF4/5历书页。a含`svid,week,toa,ecc,delta_i,omgdot,sqrta,omg0,aop,m0,af0,af1,health`；角度为弧度，delta_i相对0.30π。health为8位。只接收独立历书或显式合成数据，不从广播星历直接截断构造真实历书。
+- `[p4,p5]=gps_lnav_health(epoch,health,config,as_flags,validity)`生成页25，epoch为完整GPST历书参考时刻；后三个输入分别为32个6位健康码、配置码0..5、A-S标志0/1。配置0表示无信息，6/7保留且拒绝。不推断真实卫星配置或HOW标志，调用者负责一致的星座策略。
+- `[pages4,pages5]=gps_lnav_almanac_pages(almanacs,epoch,health,config,as_flags,validity)`检查唯一SV、共同完整周/toa及健康一致性。8位健康的高3位非零时，6位健康高1位置1，低5位保持。缺失SV要求健康63并使用dummy；存在历书的SV不能同时标记63。只补32个历书槽和两个页25，其他SF4槽保持空，需显式补齐才能进入完整流。
+
+连续系数采用最近舍入、半LSB远离零；toa/tot必须为0..602112内4096秒整数倍，周/天/闰秒必须为整数。角度越界拒绝，不隐式绕回。语义页都携带`validity=struct('start_time',GPST,'end_time',GPST)`，端点需已归一化；这是提供者声明的适用区间，不从参考时刻推断新鲜度。完整参考周与两个端点周差均不超过127，保守避免8位周半周期歧义。frame/stream保留有效期并检查页面实际发送的整个6秒在区间内，页尾等于结束时间允许。编辑页面payload时仍由调用者负责语义，结构校验不等同于语义重新解码。
+
+新回归覆盖32个历书、3个UTC/健康C页面、4种字面布局、头记录缺失/重复及输入/健康/历元/有效期错误。对照直接调用multi-sdr-gps-sim固定版本的未修改C电文核心；单位、健康和默认策略差异见`multi-sdr-reuse.md`。测试输入是合成值，不宣称真实定位场景；传播模型尚未加入电离层/对流层。

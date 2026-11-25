@@ -44,3 +44,5 @@ cmake --build build/arm-custom -j4
 | `artifacts/m1` | MATLAB 数值比较结果 |
 
 这些生成物已从 Git 忽略；算法、小型测试输入、许可证和来源清单保留在源码树。固件上游源码将按锁文件下载到项目自己的 `firmware/` 子目录，不借用 `fpv_capture/firmware/` 的工作树。
+
+新增 `make reference` 同时直接编译multi-sdr-gps-sim的未修改C电文核心，输出 `build/reference/multi-nav-reference.json`（32个历书页+3个UTC/健康页和来源提交）。该固定子集在 `reference/multi-sdr-gps-sim-core/`，构建不读取用户的可变 `reference/multi-sdr-gps-sim/` checkout。C头文件继承上游的`curl/curl.h`依赖，主机需安装libcurl开发头文件；适配器不链接curl、不下载或访问硬件。MATLAB报告新增 `rinex_header` 和 `semantic_pages`，保留来源和能力范围。
