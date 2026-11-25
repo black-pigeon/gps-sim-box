@@ -65,3 +65,26 @@ void gnss_multi_payloads(const gnss_almanac_set *s,const gnss_iono_utc *io,gnss_
         else set_bits(p4,138+6*(k-24),6,h);
     }
 }
+
+uint32_t gnss_multi_word(uint32_t data,unsigned previous,unsigned terminate)
+{
+    return (uint32_t)computeChecksum(((unsigned long)previous<<30)|((unsigned long)data<<6),(int)terminate)&0x3fffffff;
+}
+void gnss_multi_ephemeris(const gnss_ephemeris *e,uint32_t data[3][10])
+{
+    ephem_t ep={0};ionoutc_t io={0};almanac_gps_t alm={0};
+    unsigned long words[N_SBF_PAGE][N_DWRD_SBF];
+    ep.toe=(gpstime_t){e->week,e->toe};ep.toc=(gpstime_t){e->toc_week,e->toc};
+    ep.iode=e->iode;ep.iodc=e->iodc;ep.svh=e->health;
+    ep.tgd=e->tgd;ep.af0=e->af0;ep.af1=e->af1;ep.af2=e->af2;
+    ep.crs=e->crs;ep.crc=e->crc;ep.cus=e->cus;ep.cuc=e->cuc;ep.cis=e->cis;ep.cic=e->cic;
+    ep.deltan=e->deltan;ep.m0=e->m0;ep.ecc=e->ecc;ep.sqrta=e->sqrta;
+    ep.omg0=e->omg0;ep.inc0=e->inc0;ep.aop=e->aop;ep.omgdot=e->omgdot;ep.idot=e->idot;
+    gnss_multi_eph2sbf(ep,io,&alm,NULL,words);
+    for(int sf=0;sf<3;++sf) for(int w=0;w<10;++w) data[sf][w]=(uint32_t)(words[sf][w]>>6);
+    static const double bounds[]={2.4,3.4,4.85,6.85,9.65,13.65,24,48,96,192,384,768,1536,3072,6144};
+    unsigned ura=15;
+    if(e->ura!=-1) for(unsigned k=0;k<15;++k) if(e->ura<=bounds[k]) {ura=k;break;}
+    data[0][2]|=((unsigned)e->code_l2<<12)|(ura<<8);
+    data[0][3]=(unsigned)e->l2_pflag<<23;
+}

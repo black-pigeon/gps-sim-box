@@ -14,7 +14,7 @@ make matlab          # 独立参考向量 + MATLAB 全部当前 GPS 基础测试
 
 当前 `make arm` 生成 `build/arm/app/libgnss-ad9361.a` 和 `build/arm/app/gnss/libgnss-navigation.a`。两者为静态库，尚无可下载固件；没有 `make firmware`/`make fpga` 的实现，不能把原 FPV XSA 或 bitstream 当成 GNSS 硬件输入。ARM只交叉编译，尚未执行板端程序或测量耗时。
 
-`make test` 当前运行3组CTest：`project-tools`（5个Python用例）、`gnss-navigation`、`e200-radio-profile`。导航组覆盖严格SEM解析、周数/健康映射、字段边界、错误输出原子性、SF4/5语义页和六秒有效期；不调用AD9361硬件初始化。PS公共API及支持范围见 `docs/ps-navigation.md`。
+`make test` 当前运行6组CTest：`project-tools`（5个Python用例）、`gnss-navigation`、`gnss-lnav`、`gnss-orbit`、`gnss-scene`、`e200-radio-profile`。覆盖严格文件解析、完整电文、量化/传播、30分钟场景、跨周/排他终点、符号事件、错误输出原子性；不调用AD9361硬件初始化。PS公共API见 `docs/ps-navigation.md` 和 `docs/ps-scene.md`。
 
 当前 `synth_float` 是单星、短段、未滤波数学原语，导航符号由调用方提供。整数 Hz 自动约分为精确采样率比；非整数 Hz 必须显式提供 `code_rate_ratio`／`carrier_rate_ratio=[整数分子 整数分母]`，并与 Hz 字段一致。模型对绝对样本编号乘约分后分子的结果施加 `2^52` 上限；超限报错，不代表已实现长期运行的定点 NCO。未来场景调度与定点模型另行实现。
 
@@ -50,3 +50,5 @@ cmake --build build/arm-custom -j4
 `make reference` 同时直接编译multi-sdr-gps-sim的未修改C电文核心，输出 `build/reference/multi-nav-reference.json`（32个历书页+3个UTC/健康页和来源提交）。该固定子集在 `reference/multi-sdr-gps-sim-core/`，构建不读取用户的可变 `reference/multi-sdr-gps-sim/` checkout。原离线适配器的C头文件继承上游`curl/curl.h`依赖，主机需安装libcurl开发头文件；适配器不链接curl、不下载或访问硬件。
 
 生产 `gnss-navigation` 的类型适配层隔离curl头依赖，ARM构建不需要libcurl。`make reference` 另调用生产库生成 `build/reference/ps-navigation.json`，记录完整/稀疏合成和归档SEM三组数据、生产源码与fixture哈希。`make matlab` 用独立MATLAB编码器核对105页和65条量化回读；导航报告包含 `rinex_header`、`semantic_pages` 和 `ps_navigation`。C生产输出与原C参考共享核心，不能彼此当成独立真值。
+
+PS完整软件增量另导出 `ps-lnav.json`、`ps-orbit.json`、`ps-scene.json`。导航报告中的 `ps_lnav`、`ps_orbit`、`ps_scene` 分别记录5350字/50页面、422条记录/96状态/32组传播、3场景/1656通道历元/1224符号事件对照。场景导出是固定历史回归适配器，参数与调用方式见 `ps-scene.md`；不接受通用场景JSON，不包含设备访问。

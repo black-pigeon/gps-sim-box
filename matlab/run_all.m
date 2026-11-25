@@ -22,6 +22,9 @@ switch group
         report.rinex_header=header_report;
         report.semantic_pages=test_lnav_semantic();
         report.ps_navigation=test_ps_navigation();
+        report.ps_lnav=test_ps_lnav();
+        report.ps_orbit=test_ps_orbit();
+        report.ps_scene=test_ps_scene();
         root=fileparts(here);
         ref=jsondecode(fileread(fullfile(root,'build/reference/gps-reference.json')));
         report.reference=ref.provenance;report.fixture_sha256=ref.fixture_sha256;

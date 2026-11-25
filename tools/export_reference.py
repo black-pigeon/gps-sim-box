@@ -39,8 +39,7 @@ def main():
     # This adapter exercises production software, not the independent oracle.
     # MATLAB compares its pages and readback with separate model encoders.
     production = target/'export-ps-navigation'
-    sources = [ROOT/'app/gnss'/name for name in
-               ('navigation_values.c', 'sem_reader.c', 'navigation_pages.c', 'multi_nav_backend.c')]
+    sources = sorted((ROOT/'app/gnss').glob('*.c'))
     subprocess.run(['cc', '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
                     '-I'+str(ROOT/'app/gnss/include'),
                     str(ROOT/'tests/reference/export_ps_navigation.c'),
@@ -58,6 +57,24 @@ def main():
     }
     ps['sem_fixture_sha256'] = hashlib.sha256(sem.read_bytes()).hexdigest()
     (target/'ps-navigation.json').write_text(json.dumps(ps, indent=2)+'\n')
+    lnav = target/'export-ps-lnav'
+    subprocess.run(['cc', '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
+                    '-I'+str(ROOT/'app/gnss/include'), str(ROOT/'tests/reference/export_ps_lnav.c'),
+                    *map(str, sources), '-lm', '-o', str(lnav)], check=True)
+    run = subprocess.run([str(lnav)], check=True, capture_output=True, text=True)
+    (target/'ps-lnav.json').write_text(json.dumps(json.loads(run.stdout), indent=2)+'\n')
+    orbit = target/'export-ps-orbit'
+    subprocess.run(['cc', '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
+                    '-I'+str(ROOT/'app/gnss/include'), str(ROOT/'tests/reference/export_ps_orbit.c'),
+                    *map(str, sources), '-lm', '-o', str(orbit)], check=True)
+    run = subprocess.run([str(orbit), str(fixture)], check=True, capture_output=True, text=True)
+    (target/'ps-orbit.json').write_text(json.dumps(json.loads(run.stdout), indent=2)+'\n')
+    scene = target/'export-ps-scene'
+    subprocess.run(['cc', '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
+                    '-I'+str(ROOT/'app/gnss/include'), str(ROOT/'tests/reference/export_ps_scene.c'),
+                    *map(str, sources), '-lm', '-o', str(scene)], check=True)
+    run = subprocess.run([str(scene), str(fixture)], check=True, capture_output=True, text=True)
+    (target/'ps-scene.json').write_text(json.dumps(json.loads(run.stdout), indent=2)+'\n')
     print(f"Exported {len(data['ca'])} full C/A periods, {len(data['states'])} satellite states, "
           f"{len(data['lnav_words'])} LNAV words and {len(data['ephemeris_payloads'])} "
           f"ephemeris layouts, {len(data['page_subframes'])} SF4/5 chains: {output}")

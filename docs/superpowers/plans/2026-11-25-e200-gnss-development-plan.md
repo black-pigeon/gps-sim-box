@@ -123,7 +123,8 @@ void gnss_radio_close(struct gnss_radio *radio);
 - [x] 按卫星信号时间查询导航位、码周期和码相位；排他结束及浮点边界回归。
 - [x] 显式SF4/5历书/电离层/UTC/健康配置正文生成与有效期；直接复用固定multi-sdr-gps-sim C电文作对照。
 - [x] 严格SEM历书读取、PS C语义页库及主机/ARM构建；固定归档来源，105页和65条量化回读通过独立MATLAB对照。
-- [ ] 补其余SF4页策略、完整C帧/位流、IQ事件调度与多星场景。
+- [x] 显式补齐SF4模拟页策略、PS C完整帧/位流、固定多星参数和逐星符号事件；3场景独立MATLAB对照。
+- [ ] 将时变参数/符号事件接入连续多星IQ，完成高采样/滤波和定点误差比较。
 
 **新增：** `matlab/+gnss/{read_rinex_nav,gps_time,sat_state,range_model,gps_ca,gps_lnav,synth_float}.m`、`matlab/tests/test_gps.m`、`matlab/run_all.m`、`scenarios/gps_static.json`。
 **输入：** 规范化星历、位置和指定历元；**输出：** 卫星状态、时延、多普勒、电文、IQ 真值和元数据。
@@ -177,6 +178,8 @@ void gnss_radio_close(struct gnss_radio *radio);
 **验收：** 数值预算和频谱预算通过；所有后续 RTL 使用同一已冻结的定点规则。长计数器通过等效 48 小时边界测试，不允许约一小时后 chip 整数溢出。
 
 ### T05：可移植 PS 算法库与参数 ABI
+
+2026-11-25 GPS软件子集已实现于 `app/gnss/`：RINEX2/SEM、同源量化、完整LNAV、传播、固定通道场景及样本符号事件；主机30分钟遍历、ARM交叉编译和独立MATLAB对照通过。以下复合条目中的BDT、定点/线协议、队列与板端运行仍未完成，不能将T05整项标为完成。接口见 `../../ps-scene.md`。
 
 **新增：** `core/include/gnss_scene.h`、`core/src/{time,rinex,orbit,range,scene,gps_lnav,wire}.c`、`include/gnss_wire.h`、`tests/core/`、`tests/crossmodel/compare_epochs.py`。
 **输入：** T02/T04 与 M0 ABI；**输出：** 主机和 ARM 相同的场景 API、可序列化 EpochFrame。

@@ -1,6 +1,7 @@
 #ifndef GNSS_NAVIGATION_INTERNAL_H
 #define GNSS_NAVIGATION_INTERNAL_H
 #include "gnss_navigation.h"
+#include "gnss_ephemeris.h"
 #define GNSS_PI 3.14159265358979323846264338327950288
 int gnss_fail(gnss_error *e,int code,size_t line,const char *message);
 int gnss_time_valid(gnss_gps_time t);
@@ -10,4 +11,7 @@ int gnss_validate_utc(const gnss_iono_utc *io,gnss_iono_utc *back,gnss_error *e)
 int gnss_validate_interval(gnss_interval v,gnss_error *e);
 int gnss_week_in_interval(int32_t week,gnss_interval v,gnss_error *e);
 void gnss_multi_payloads(const gnss_almanac_set *s,const gnss_iono_utc *io,gnss_page_bank *out);
+int gnss_eph_age(const gnss_ephemeris *e,gnss_gps_time t,gnss_error *error);
+void gnss_multi_ephemeris(const gnss_ephemeris *e,uint32_t data[3][10]);
+uint32_t gnss_multi_word(uint32_t data,unsigned previous,unsigned terminate);
 #endif

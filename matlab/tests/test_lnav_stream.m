@@ -29,6 +29,9 @@ w=gnss.gps_lnav_stream(e,gnss.gps_time(2190,604770),options,0,p4,p5,24,3);
 assert(isequal(w.pages,[24 25 1]));
 q=gnss.gps_lnav_lookup(w,gnss.gps_time(2191,0));
 assert(q.bit_index==1500 && q.code_epoch==30000);
+q=gnss.gps_lnav_lookup(w,gnss.gps_time(2191,60-eps(60)));
+assert(q.bit_index==4499 && q.code_epoch==89999);
+reject(@() gnss.gps_lnav_lookup(w,w.end_time));
 % Inspect transmitted week and SF5 HOW on the two sides of the week.
 for frame=1:2
     state=0;data=zeros(5,10,'uint32');

@@ -10,7 +10,7 @@ extern "C" {
 typedef struct { int32_t week; double tow; } gnss_gps_time;
 typedef struct { gnss_gps_time start_time,end_time; } gnss_interval;
 enum { GNSS_OK=0,GNSS_E_ARGUMENT,GNSS_E_IO,GNSS_E_FORMAT,GNSS_E_RANGE,
-       GNSS_E_STALE,GNSS_E_WEEK,GNSS_E_MISSING };
+       GNSS_E_STALE,GNSS_E_WEEK,GNSS_E_MISSING,GNSS_E_CAPACITY,GNSS_E_MEMORY };
 typedef struct { int code; size_t line; char message[128]; } gnss_error;
 typedef struct {
     uint8_t present,svid,health8,health6,config,as_flag;

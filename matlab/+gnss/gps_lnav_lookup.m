@@ -18,9 +18,11 @@ end
 milliseconds=((t.week-start.week)*604800+(t.tow-start.tow))*1000;
 limit=numel(stream.bits)*20;
 % Enforce coverage before any boundary repair; never pull outside times in.
-if milliseconds<0 || milliseconds>=limit
+if t.week<start.week || (t.week==start.week && t.tow<start.tow) ...
+        || t.week>ending.week || (t.week==ending.week && t.tow>=ending.tow)
     error('gnss:LnavCoverage','Signal time is outside the navigation stream');
 end
+milliseconds=max(0,min(milliseconds,limit-eps(limit)));
 % Repair only rounding at representable GPST millisecond boundaries.
 % At full-week TOW this is <1 ns, far below a candidate SDR sample period.
 tolerance=4*eps(max([1 abs(t.tow) abs(start.tow)]))*1000 ...
