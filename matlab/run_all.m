@@ -21,6 +21,7 @@ switch group
         report.stream=test_lnav_stream();
         report.rinex_header=header_report;
         report.semantic_pages=test_lnav_semantic();
+        report.ps_navigation=test_ps_navigation();
         root=fileparts(here);
         ref=jsondecode(fileread(fullfile(root,'build/reference/gps-reference.json')));
         report.reference=ref.provenance;report.fixture_sha256=ref.fixture_sha256;

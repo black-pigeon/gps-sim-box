@@ -16,7 +16,7 @@
       "url": "https://github.com/Mictronics/multi-sdr-gps-sim.git",
       "git_commit": "81e4b546ad842667b3882838ecc0778f4b99aac2",
       "license": "MIT",
-      "purpose": "Pinned unmodified navigation-message C implementation reused by offline reference adapter; other modules assessed for later PS integration."
+      "purpose": "Pinned MIT navigation core reused by production PS semantic-page adapter and offline reference; SEM reader structure adapted with strict validation; archived SEM fixture for historical regression."
     }
   },
   "files": [
@@ -318,6 +318,18 @@
       "path": "reference/multi-sdr-gps-sim-core/navmsg.c",
       "sha256": "209504fde24f211c1fa577a67505ea5eb6a2d53e042d3e71f9191faa9d63ad54",
       "source": "navmsg.c",
+      "origin": "multi-sdr-gps-sim"
+    },
+    {
+      "path": "reference/multi-sdr-gps-sim-core/almanac.c",
+      "sha256": "7e6c2401af59479501cfc0776ec3004544f974d591630d919c84ae2a19c26461",
+      "source": "almanac.c",
+      "origin": "multi-sdr-gps-sim"
+    },
+    {
+      "path": "reference/multi-sdr-gps-sim-core/sample_almanac.al3",
+      "sha256": "60faa4469a8c2ae5d464c9b38e2145a52244f264140bddea58e52706c7d92395",
+      "source": "tests/data/sample_almanac.al3",
       "origin": "multi-sdr-gps-sim"
     }
   ]

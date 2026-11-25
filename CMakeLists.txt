@@ -6,6 +6,8 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 option(GNSS_TESTS "Build and register host tests" ON)
 option(GNSS_RADIO "Build the imported E200 AD9361 control library" ON)
 
+add_subdirectory(app/gnss)
+
 if(GNSS_RADIO)
     add_subdirectory(app)
 endif()
@@ -14,6 +16,11 @@ if(GNSS_TESTS AND NOT CMAKE_CROSSCOMPILING)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     add_test(NAME project-tools COMMAND ${Python3_EXECUTABLE} -m unittest discover
         -s ${CMAKE_SOURCE_DIR}/tests -p test_*.py -v)
+    add_executable(test-navigation tests/test_navigation.c)
+    target_link_libraries(test-navigation PRIVATE gnss-navigation)
+    target_compile_options(test-navigation PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+    add_test(NAME gnss-navigation COMMAND test-navigation
+        ${CMAKE_SOURCE_DIR}/reference/multi-sdr-gps-sim-core/sample_almanac.al3 ${CMAKE_BINARY_DIR})
     if(GNSS_RADIO)
         add_executable(test-radio-profile tests/test_radio_profile.c)
         target_link_libraries(test-radio-profile PRIVATE gnss-ad9361)

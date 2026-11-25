@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a local test-only reference and save independently computed GPS vectors."""
+"""Export independent GPS references and production PS results for comparison."""
 import hashlib
 import json
 from pathlib import Path
@@ -36,11 +36,34 @@ def main():
     pages = json.loads(run.stdout)
     pages['provenance'] = manifest['origins']['multi-sdr-gps-sim']
     (target/'multi-nav-reference.json').write_text(json.dumps(pages, indent=2)+'\n')
+    # This adapter exercises production software, not the independent oracle.
+    # MATLAB compares its pages and readback with separate model encoders.
+    production = target/'export-ps-navigation'
+    sources = [ROOT/'app/gnss'/name for name in
+               ('navigation_values.c', 'sem_reader.c', 'navigation_pages.c', 'multi_nav_backend.c')]
+    subprocess.run(['cc', '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
+                    '-I'+str(ROOT/'app/gnss/include'),
+                    str(ROOT/'tests/reference/export_ps_navigation.c'),
+                    *map(str, sources), '-lm', '-o', str(production)], check=True)
+    sem = ROOT/'reference/multi-sdr-gps-sim-core/sample_almanac.al3'
+    run = subprocess.run([str(production), str(sem)], check=True, capture_output=True, text=True)
+    ps = json.loads(run.stdout)
+    ps['production_source'] = {
+        'upstream': manifest['origins']['multi-sdr-gps-sim'],
+        # MATLAB jsondecode rewrites non-identifier object keys. Keep paths as
+        # values so the final MATLAB report preserves exact source identities.
+        'files': [{'path': str(p.relative_to(ROOT)),
+                   'sha256': hashlib.sha256(p.read_bytes()).hexdigest()}
+                  for p in sorted((ROOT/'app/gnss').rglob('*')) if p.is_file()],
+    }
+    ps['sem_fixture_sha256'] = hashlib.sha256(sem.read_bytes()).hexdigest()
+    (target/'ps-navigation.json').write_text(json.dumps(ps, indent=2)+'\n')
     print(f"Exported {len(data['ca'])} full C/A periods, {len(data['states'])} satellite states, "
           f"{len(data['lnav_words'])} LNAV words and {len(data['ephemeris_payloads'])} "
           f"ephemeris layouts, {len(data['page_subframes'])} SF4/5 chains: {output}")
     print(f"Exported {len(pages['almanacs'])} multi-SDR almanacs and 3 UTC/health pages: "
           f"{target/'multi-nav-reference.json'}")
+    print(f"Exported {len(ps['datasets'])} production PS datasets: {target/'ps-navigation.json'}")
 
 
 if __name__ == '__main__':

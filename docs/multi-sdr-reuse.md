@@ -1,12 +1,16 @@
 # multi-sdr-gps-sim 复用记录
 
-用户于2026-11-25指定本地 `reference/multi-sdr-gps-sim` 为参考。检查时工作树干净，提交 `81e4b546ad842667b3882838ecc0778f4b99aac2`，来源 `https://github.com/Mictronics/multi-sdr-gps-sim.git`，MIT许可。该可变工作副本保持不动并忽略；需要的6个文件逐字节固定到 `reference/multi-sdr-gps-sim-core/`，含完整LICENSE，由公开来源清单校验。
+用户于2026-11-25指定本地 `reference/multi-sdr-gps-sim` 为参考。检查时工作树干净，提交 `81e4b546ad842667b3882838ecc0778f4b99aac2`，来源 `https://github.com/Mictronics/multi-sdr-gps-sim.git`，MIT许可。该可变工作副本保持不动并忽略；需要的8个文件逐字节固定到 `reference/multi-sdr-gps-sim-core/`，含完整LICENSE、SEM读取源及归档测试文件，由公开来源清单校验。
 
 ## 当前实际复用
 
 `tests/reference/export_multi_nav.c`直接编译调用未修改的 `navmsg.c:eph2sbf`，离线输出32个历书页面及电离层/UTC、两种健康页。`make reference`生成 `build/reference/multi-nav-reference.json`，内含来源提交；MATLAB语义编码器逐字核对，并增加独立字面位布局和无效输入测试。
 
-MATLAB模型服务于PS/PL分解、定点误差和RTL向量验证。后续PS C实现优先评估现有C模块，通过适配层接入本工程的数据、时间和故障契约，避免重复编写通用GPS算法。上游源码修改需形成独立patch和更新来源记录，不能修改固定副本后仍使用旧哈希。
+生产模块 `app/gnss/` 已复用同一 `navmsg.c:eph2sbf`。`multi_nav_backend.c` 在独立翻译单元中包含原文件，并重命名上游符号；调用前检查字段和量化范围，调用后修正健康/配置/A-S。不公开或调用上游帧调度器。`multi_almanac_types.h` 是保留MIT声明的类型子集，以相同include guard隔离上游curl声明，生产ARM库无需curl头、下载、GUI或SDR库；未增加伪curl头。
+
+`sem_reader.c` 从上游 `almanac.c` 的记录读取结构适配，保留MIT归属；删除下载/全局状态，改为严格、可重入、本地文件解析。固定原文件仍保持不变。完整输入/错误/健康映射和周数契约见 `ps-navigation.md`。
+
+`tests/reference/export_ps_navigation.c` 调用生产库输出三组数据，MATLAB独立编码器逐字核对105页和65条量化回读；不把两个共享上游核心的C适配器互相当作独立证明。MATLAB模型继续服务于PS/PL分解、定点误差和RTL向量验证。后续复用模块逐项通过本工程的数据、时间和故障契约接合；上游源码修改需形成独立patch和更新来源记录，不能修改固定副本后仍使用旧哈希。
 
 ## 已发现的适配差异
 
@@ -15,6 +19,7 @@ MATLAB模型服务于PS/PL分解、定点误差和RTL向量验证。后续PS C�
 - 上游配置页将有效SV固定为配置码1。本工程显式提供32个配置码/A-S标志，支持0..5并拒绝保留6/7。
 - 上游缺少电离层/UTC时可填中性值并使用内置闰秒。本工程缺失记录保持为空；测试场景若需中性值，须显式提供并声明适用区间。
 - 上游`generateNavMsg`从周内帧号推导页面，周边界重新起相；本工程保留显式25页相位及跨周连续性。不能直接替换既有流调度器。
+- 上游SEM读取可钳位/忽略错误。本工程精确检查记录数、SVN0..255、PRN唯一、模周恢复、真实绝对年龄和量化宽度；只接受明确的支持子集，错误不提交部分输出。6位数据健康摘要不能反推出具体8位原因，要求调用者选择保守映射。健康63保留记录，但发送dummy历书。
 
 上游向量证明特定输入的布局一致性；不把上述默认行为当作规范，也不把上游记录的接收机测试视为本工程实测。
 
@@ -22,9 +27,9 @@ MATLAB模型服务于PS/PL分解、定点误差和RTL向量验证。后续PS C�
 
 | 原模块 | 候选用途 | 适配重点 |
 | --- | --- | --- |
-| `almanac.c` | SEM历书读取 | 完整周恢复、单位、配置保留、重复/截断/范围严格校验；下载与解析分离 |
+| `almanac.c` | 已适配严格SEM历书读取 | 完整周恢复、单位、配置/健康保留、重复/截断/范围校验；本地文件入口 |
 | `rinex.c` / `orbit.c` | PS星历管理与传播 | 对照MATLAB，完整周年龄、CEI一致、量化回读值同源 |
-| `navmsg.c` | PS电文字段与校验 | 本次已直接复用离线参考；PS接入补健康/状态、有效期和页相位策略 |
+| `navmsg.c` | 已复用PS SF4/5语义页 | 已补健康/状态、有效期与量化回读；完整C帧/位流及剩余SF4页策略待实现 |
 | `gps.c` | 多星分配、时间更新、码/载波连续性 | 提取调度思路；E200由PL实时合成，PS传参数，需改变PC逐样本线程结构 |
 | `model.c` | 后续电离层/对流层参考 | 电文系数与传播模型同源；目前仍为真空传播模型 |
 | `sdr_pluto.c` | AD936x/libiio链路参考 | 尚未导入；E200按实际驱动、DMA/PL及板级连接适配 |

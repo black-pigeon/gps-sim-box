@@ -2,7 +2,7 @@
 
 本项目在 2026-11-25 从 `fpv_capture` 导入最小控制库和板级参考，固定参考仓库 HEAD 为 `5b0318bc99cdda4a1cf5314b3dd3d33f43c477aa`。该仓库的 FPGA/XDC 文件部分受忽略规则影响，逐文件 SHA256 是必需证据。
 
-公开依赖清单保存在 `reference/source-manifest.json`，当前 50 个输入文件。验证入口为 `make verify-sources`，只读取项目内文件，不读取参考目录。另有 3 个 FPGA 板级约束保留在本地，其独立清单位于被忽略的 `reference/e200-board/source-manifest.json`；不作为公开软件构建的必需输入。来源地址是元数据，不是构建路径。
+公开依赖清单保存在 `reference/source-manifest.json`，当前 52 个输入文件。验证入口为 `make verify-sources`，只读取项目内文件，不读取参考目录。另有 3 个 FPGA 板级约束保留在本地，其独立清单位于被忽略的 `reference/e200-board/source-manifest.json`；不作为公开软件构建的必需输入。来源地址是元数据，不是构建路径。
 
 | 目录 | 用途 | 修改方式 |
 | --- | --- | --- |
@@ -11,6 +11,7 @@
 | `firmware/versions.mk`、`firmware/sources.lock.json` | 后续固件的版本基线 | 构建器尚未接入，无参考目录软链接 |
 | `firmware/board/e200/u-boot/` | UART/内存/网口等基础启动参考 | 无 GNSS bitstream，不能单独生成可启动包 |
 | `reference/gps-sdr-sim/` | MIT 独立算法对照和归档星历 | 不链接到最终固件；通过 test-only C adapter 生成向量 |
+| `reference/multi-sdr-gps-sim-core/` | MIT固定导航核心及SEM参考 | 原文件不改；生产PS适配层复用，保留全部来源哈希 |
 
 GPS-SDR-SIM 固定提交：`28ca29a6719475195e3aabd5930c4ed02d67190f`。完整 LICENSE 随同源码保留。归档 `brdc0010.22n` 的历元是 2022-01-01，测试始终使用匹配的历史 GPST；没有用墙钟将它伪装成当前星历。
 
@@ -30,4 +31,4 @@ ADI 文件保留原有版权和许可头。其中部分许可要求在 ADI 器�
 
 规范资料另见 `reference/specifications.json`：7 份官方 PDF 的来源、版本和内容哈希独立于代码导入清单记录。PDF/提取文本保存在忽略的 `build/document-cache/`；不作为软件构建必需依赖，也不随源码再分发。
 
-新增multi-sdr-gps-sim的6个固定文件由同一清单校验，MIT声明完整保留；直接C复用方式、适配差异和后续模块路线见 `multi-sdr-reuse.md`。用户提供的可变参考checkout保持只读且忽略，不是构建依赖。
+multi-sdr-gps-sim的8个固定文件（含SEM读取源与归档测试输入）由同一清单校验，MIT声明完整保留；直接C复用方式、适配差异和后续模块路线见 `multi-sdr-reuse.md`。用户提供的可变参考checkout保持只读且忽略，不是构建依赖。

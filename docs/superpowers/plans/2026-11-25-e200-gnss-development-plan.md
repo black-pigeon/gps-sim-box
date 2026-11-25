@@ -122,7 +122,8 @@ void gnss_radio_close(struct gnss_radio *radio);
 - [x] SF4/5页面结构验证和dummy历书页；显式页面的五子帧整帧、位流序列化、25页循环和跨周。
 - [x] 按卫星信号时间查询导航位、码周期和码相位；排他结束及浮点边界回归。
 - [x] 显式SF4/5历书/电离层/UTC/健康配置正文生成与有效期；直接复用固定multi-sdr-gps-sim C电文作对照。
-- [ ] 优先适配SEM历书读取及PS C电文核心，补真实来源/其余SF4页策略、位流/IQ调度与多星场景。
+- [x] 严格SEM历书读取、PS C语义页库及主机/ARM构建；固定归档来源，105页和65条量化回读通过独立MATLAB对照。
+- [ ] 补其余SF4页策略、完整C帧/位流、IQ事件调度与多星场景。
 
 **新增：** `matlab/+gnss/{read_rinex_nav,gps_time,sat_state,range_model,gps_ca,gps_lnav,synth_float}.m`、`matlab/tests/test_gps.m`、`matlab/run_all.m`、`scenarios/gps_static.json`。
 **输入：** 规范化星历、位置和指定历元；**输出：** 卫星状态、时延、多普勒、电文、IQ 真值和元数据。

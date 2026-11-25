@@ -7,7 +7,7 @@ help:
 	@echo "verify-sources verify hashes of local reference inputs"
 	@echo "test           build host library and run host tests"
 	@echo "matlab         run MATLAB GPS reference tests"
-	@echo "arm            cross-compile the control library for E200"
+	@echo "arm            cross-compile control and navigation libraries for E200"
 	@echo "reference      export independent GPS reference vectors"
 check-env:
 	python3 tools/check_env.py --full --matlab "$(MATLAB)"
