@@ -16,6 +16,8 @@ switch group
         report.word=test_lnav_word();
         report.ephemeris=test_lnav_ephemeris();
         report.constraints=test_lnav_constraints();
+        report.frames=test_lnav_frame();
+        report.stream=test_lnav_stream();
         root=fileparts(here);
         ref=jsondecode(fileread(fullfile(root,'build/reference/gps-reference.json')));
         report.reference=ref.provenance;report.fixture_sha256=ref.fixture_sha256;

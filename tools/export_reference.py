@@ -29,7 +29,7 @@ def main():
     output.write_text(json.dumps(data, indent=2)+'\n')
     print(f"Exported {len(data['ca'])} full C/A periods, {len(data['states'])} satellite states, "
           f"{len(data['lnav_words'])} LNAV words and {len(data['ephemeris_payloads'])} "
-          f"subframe layouts: {output}")
+          f"ephemeris layouts, {len(data['page_subframes'])} SF4/5 chains: {output}")
 
 
 if __name__ == '__main__':

@@ -119,7 +119,9 @@ void gnss_radio_close(struct gnss_radio *radio);
 - [x] 广播量化/物理回读及逐字段元数据；422 条归档星历回归。
 - [x] LNAV 字编码/校验、前字状态和数据反相；232 个独立向量与错误注入。
 - [x] 连续 SF1–3、HOW/周边界、明确 fit/AODO；独立字段布局和 CEI 非法组合回归。
-- [ ] SF4/5、完整导航帧、位流/传播时间接合与多星场景。
+- [x] SF4/5页面结构验证和dummy历书页；显式页面的五子帧整帧、位流序列化、25页循环和跨周。
+- [x] 按卫星信号时间查询导航位、码周期和码相位；排他结束及浮点边界回归。
+- [ ] SF4/5正文语义生成、位流/IQ调度接合与多星场景。
 
 **新增：** `matlab/+gnss/{read_rinex_nav,gps_time,sat_state,range_model,gps_ca,gps_lnav,synth_float}.m`、`matlab/tests/test_gps.m`、`matlab/run_all.m`、`scenarios/gps_static.json`。
 **输入：** 规范化星历、位置和指定历元；**输出：** 卫星状态、时延、多普勒、电文、IQ 真值和元数据。

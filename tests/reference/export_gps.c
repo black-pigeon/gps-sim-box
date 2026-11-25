@@ -77,6 +77,27 @@ int main(int argc, char **argv)
             printf("%s%lu",word?",":"",subframes[sf][word]>>6);
         printf("]");
     }
+    printf("],\"page_subframes\":[");
+    /* Synthetic SF4/5 framing vectors: payload semantics are intentionally
+     * not almanac/UTC truth. The unmodified checksum supplies the oracle. */
+    const unsigned ids4[]={57,25,26,27,28,57,29,30,31,32,57,62,52,53,54,57,55,56,58,59,57,60,61,62,63};
+    for (unsigned sf=4;sf<=5;++sf) {
+        for (unsigned page=1;page<=25;++page) {
+            unsigned id=sf==4?ids4[page-1]:(page==25?51:page);
+            unsigned long previous=0;
+            printf("%s{\"sf\":%u,\"page\":%u,\"words\":[",sf==4&&page==1?"":",",sf,page);
+            for (unsigned w=0;w<10;++w) {
+                unsigned long data;
+                if (w==0) data=139UL<<16;
+                else if (w==1) data=((86400UL+sf)<<7)|(sf<<2);
+                else if (w==2) data=(1UL<<22)|(id<<16)|(page<<8)|sf;
+                else data=(sf<<20)|(page<<12)|((w-1)<<4);
+                unsigned long word=computeChecksum((previous<<30)|(data<<6),w==1||w==9);
+                printf("%s%lu",w?",":"",word);previous=word&3;
+            }
+            printf("]}");
+        }
+    }
     printf("]}\n");
     return first?1:0;
 }
