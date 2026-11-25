@@ -8,6 +8,8 @@ Git 远程仓库：`https://github.com/black-pigeon/gps-sim-box.git`。当前仅
 
 当前状态：已开始开发。目标硬件为 E200＋AD9361，被测模块为 u-blox MAX-M8Q。已建立本地 AD9361 控制库、主机/ARM 构建及 MATLAB GPS 基础参考模型；尚无完整导航电文、北斗实现、GNSS RTL 或可下载固件。板卡版本、TX 路由和产测门限仍需实物确认。
 
+当前专注 SDR 实现，先完成 GPS 算法/电文→PS 参数调度→PL 连续 IQ→AD9361 TX，再扩展北斗。MAX-M8Q 适配和接收机产测后置；当前以独立模型、RTL 对照、SDR 状态及频谱/IQ 测量验收，不依赖被测模块到位。
+
 - [开发计划](docs/superpowers/plans/2026-11-25-e200-gnss-development-plan.md)：13 项开发任务、阶段依赖、测试方法和验收条件。
 - [架构基线草案](docs/superpowers/specs/2026-11-25-e200-gnss-design.md)：复用边界、PS/PL 分工、采样方案、时间模型与接口约定。
 - [当前进度](docs/progress.md)：已完成项、证据与下一步。
