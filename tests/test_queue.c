@@ -51,6 +51,30 @@ static void boundary_faults(gnss_queue *q)
     assert(gnss_queue_tick(q,&out,NULL)==GNSS_E_RANGE && out.sample==3 && out.silent && !out.mask);
     assert(!gnss_queue_get_info(q,&info,NULL) && info.state==GNSS_QUEUE_FAULT && info.sample==4);
 }
+static void terminal_frame(gnss_queue *q)
+{
+    gnss_queue_info info;
+    gnss_queue_sample out;
+    gnss_wire_frame f=frame(UINT64_MAX-200,GNSS_FRAME_INIT);
+    uint8_t bytes[GNSS_WIRE_MAX_BYTES];size_t length;
+    assert(!gnss_queue_reset(q,f.apply_sample,NULL));
+    assert(!gnss_wire_encode(&f,bytes,sizeof(bytes),&length,NULL));
+    assert(!gnss_queue_push(q,bytes,length,NULL));
+    f=frame(UINT64_MAX-100,GNSS_FRAME_UPDATE);
+    assert(!gnss_wire_encode(&f,bytes,sizeof(bytes),&length,NULL));
+    bytes[0]^=1;
+    assert(gnss_queue_push_final(q,bytes,length,NULL)==GNSS_E_FORMAT);
+    bytes[0]^=1;
+    assert(!gnss_queue_push_final(q,bytes,length,NULL));
+    assert(gnss_queue_push(q,bytes,length,NULL)==GNSS_E_STALE);
+    for(unsigned i=0;i<200;++i) assert(!gnss_queue_tick(q,&out,NULL) && !out.silent);
+    for(unsigned i=0;i<2;++i) {
+        assert(!gnss_queue_tick(q,&out,NULL) && out.sample==UINT64_MAX && out.silent && !out.fault && !out.mask);
+        assert(!gnss_queue_get_info(q,&info,NULL) && info.state==GNSS_QUEUE_DONE && !info.pending);
+    }
+    assert(!gnss_queue_reset(q,0,NULL));
+    f=frame(0,GNSS_FRAME_INIT);assert(!push(q,&f));
+}
 int main(void)
 {
     gnss_queue *q=NULL;assert(!gnss_queue_create(0,&q,NULL));
@@ -81,7 +105,7 @@ int main(void)
     assert(!gnss_queue_reset(q,1000,NULL));init=frame(999,GNSS_FRAME_INIT);assert(push(q,&init));
     init=frame(1000,GNSS_FRAME_INIT);assert(!push(q,&init));
     assert(!gnss_queue_tick(q,&out,NULL) && out.sample==1000 && !out.silent);
-    boundary_faults(q);
+    boundary_faults(q);terminal_frame(q);
     gnss_queue_free(q);
     puts("GPS queue atomicity, phase continuity, symbols, capacity and fault recovery passed");return 0;
 }

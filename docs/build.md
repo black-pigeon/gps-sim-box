@@ -14,7 +14,7 @@ make matlab          # 独立参考向量 + MATLAB 全部当前 GPS 基础测试
 
 当前 `make arm` 生成 `build/arm/app/libgnss-ad9361.a` 和 `build/arm/app/gnss/libgnss-navigation.a`。两者为静态库，尚无可下载固件；没有 `make firmware`/`make fpga` 的实现，不能把原 FPV XSA 或 bitstream 当成 GNSS 硬件输入。ARM只交叉编译，尚未执行板端程序或测量耗时。
 
-`make test` 当前运行6组CTest：`project-tools`（5个Python用例）、`gnss-navigation`、`gnss-lnav`、`gnss-orbit`、`gnss-scene`、`e200-radio-profile`。覆盖严格文件解析、完整电文、量化/传播、30分钟场景、跨周/排他终点、符号事件、错误输出原子性；不调用AD9361硬件初始化。PS公共API见 `docs/ps-navigation.md` 和 `docs/ps-scene.md`。
+`make test` 覆盖严格文件解析、电文及传播、GPS1 定点与字节协议、短场景 PS 供帧和错误注入。`make ps-verify` 单独运行 30 分钟的逐帧诊断。`make arm` 同时产出 ARM hard-float 可执行文件 `build/arm/app/ps/gnss-ps`。板端手工诊断步骤与计时边界见 [PS 供帧程序](ps-runtime.md)。
 
 当前 `synth_float` 是单星、短段、未滤波数学原语，导航符号由调用方提供。整数 Hz 自动约分为精确采样率比；非整数 Hz 必须显式提供 `code_rate_ratio`／`carrier_rate_ratio=[整数分子 整数分母]`，并与 Hz 字段一致。模型对绝对样本编号乘约分后分子的结果施加 `2^52` 上限；超限报错，不代表已实现长期运行的定点 NCO。未来场景调度与定点模型另行实现。
 

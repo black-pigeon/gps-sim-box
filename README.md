@@ -17,6 +17,7 @@ Git 远程仓库：`https://github.com/black-pigeon/gps-sim-box.git`。当前仅
 - [硬件与需求](docs/requirements.md)：用户已确认信息和待实物确认项。
 - [构建说明](docs/build.md)：本地构建、MATLAB 测试与独立重建方法。
 - [PS导航库接口](docs/ps-navigation.md)：SEM支持子集、周数/健康策略、页面库与量化回读。
+- [E200 PS 供帧程序](docs/ps-runtime.md)：主机和 ARM 诊断入口、补帧及结束语义。
 - [GPS1 软件参数协议](docs/ps-pl-abi.md)：帧布局、样本时序、消费和错误语义。
 - [PS 定点误差预算](docs/ps-numeric-budget.md)：码/载波相位、步进及其变化率的对照。
 - [PS场景与参数接口](docs/ps-scene.md)：RINEX、传播、固定通道、导航时标、符号事件和后续边界。
@@ -34,6 +35,6 @@ make matlab
 
 `make matlab` 会从项目内固定版本参考代码生成对照向量，无需联网。参考星历为 2022-01-01 的归档实验数据，仅用于指定历史历元测试，不是实时星历。
 
-GPS 的场景、定点参数帧和软件队列已接通。下一步推进 PS 预取与供帧运行时，再实现单星到 8 星的 PL 链路。GPS SDR 链路通过后扩展北斗。当前没有连接硬件或发射的应用入口。
+GPS 的场景、定点参数帧、软件队列及 PS 预取已接通。下一步在 E200 ARM 验证供帧性能，再实现单星到 8 星的 PL 链路。GPS SDR 链路通过后扩展北斗。当前没有连接硬件或发射的应用入口。
 
 参考工程的固定C电文核心已用于生产PS语义页库，SEM读取结构经严格校验适配；三组数据的105页和65条量化回读通过独立MATLAB比较。复用记录及PS/PL适配路线见 [参考复用说明](docs/multi-sdr-reuse.md)。

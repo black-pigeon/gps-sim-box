@@ -7,6 +7,7 @@ option(GNSS_TESTS "Build and register host tests" ON)
 option(GNSS_RADIO "Build the imported E200 AD9361 control library" ON)
 
 add_subdirectory(app/gnss)
+add_subdirectory(app/ps)
 
 if(GNSS_RADIO)
     add_subdirectory(app)
@@ -61,4 +62,11 @@ if(GNSS_TESTS AND NOT CMAKE_CROSSCOMPILING)
     target_compile_options(test-scene-wire PRIVATE -Wall -Wextra -Werror -UNDEBUG)
     add_test(NAME gnss-scene-wire COMMAND test-scene-wire
         ${CMAKE_SOURCE_DIR}/reference/gps-sdr-sim/brdc0010.22n)
+    add_executable(test-ps-stream tests/test_ps_stream.c)
+    target_link_libraries(test-ps-stream PRIVATE gnss-navigation)
+    target_compile_options(test-ps-stream PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+    add_test(NAME gnss-ps-stream COMMAND test-ps-stream
+        ${CMAKE_SOURCE_DIR}/reference/gps-sdr-sim/brdc0010.22n)
+    add_test(NAME gnss-ps-verify COMMAND gnss-ps verify
+        ${CMAKE_SOURCE_DIR}/reference/gps-sdr-sim/brdc0010.22n 1005)
 endif()

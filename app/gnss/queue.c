@@ -5,12 +5,12 @@
 struct gnss_queue {
     uint64_t sample,tail_end;
     uint32_t generation,rate;
-    unsigned state,head,count,admitted,event_index;
+    unsigned state,head,count,admitted,event_index,sealed;
     int fault;
     uint8_t mask,svid[8];
     int8_t sign[8];
     gnss_numeric value[8];
-    gnss_wire_frame active,pending[8];
+    gnss_wire_frame active,pending[GNSS_QUEUE_DEPTH];
 };
 int gnss_queue_create(uint64_t first,gnss_queue **out,gnss_error *error)
 {
@@ -31,12 +31,13 @@ int gnss_queue_get_info(const gnss_queue *q,gnss_queue_info *out,gnss_error *err
     *out=(gnss_queue_info){q->sample,q->generation,q->state,q->count,q->fault};
     return gnss_fail(error,0,0,"");
 }
-int gnss_queue_push(gnss_queue *q,const uint8_t *bytes,size_t length,gnss_error *error)
+static int push(gnss_queue *q,const uint8_t *bytes,size_t length,int final,gnss_error *error)
 {
     if(!q) return gnss_fail(error,GNSS_E_ARGUMENT,0,"Missing queue");
     if(q->state==GNSS_QUEUE_FAULT) return gnss_fail(error,q->fault,0,"Queue fault requires reset");
+    if(q->sealed) return gnss_fail(error,GNSS_E_STALE,0,"Final frame already admitted");
     gnss_wire_frame f;int rc=gnss_wire_decode(bytes,length,&f,error);if(rc) return rc;
-    if(q->count==8) return gnss_fail(error,GNSS_E_CAPACITY,0,"Parameter queue full");
+    if(q->count==GNSS_QUEUE_DEPTH) return gnss_fail(error,GNSS_E_CAPACITY,0,"Parameter queue full");
     if(f.apply_sample<q->sample) return gnss_fail(error,GNSS_E_STALE,0,"Late parameter frame");
     if(!q->admitted) {
         if(f.kind!=GNSS_FRAME_INIT) return gnss_fail(error,GNSS_E_FORMAT,0,"First frame must be INIT");
@@ -53,7 +54,7 @@ int gnss_queue_push(gnss_queue *q,const uint8_t *bytes,size_t length,gnss_error 
         if(mask!=q->mask) return gnss_fail(error,GNSS_E_FORMAT,0,"UPDATE changed channel mask");
     }
     /* Full decode and sequence validation precede publication. */
-    q->pending[(q->head+q->count)%8]=f;++q->count;
+    q->pending[(q->head+q->count)%GNSS_QUEUE_DEPTH]=f;++q->count;
     if(!q->admitted) {
         q->generation=f.generation;q->rate=f.sample_rate_hz;
         for(unsigned k=0;k<f.channel_count;++k) {
@@ -61,24 +62,37 @@ int gnss_queue_push(gnss_queue *q,const uint8_t *bytes,size_t length,gnss_error 
         }
         q->admitted=1;
     }
-    q->tail_end=f.end_sample;return gnss_fail(error,0,0,"");
+    q->tail_end=f.end_sample;q->sealed=(unsigned)final;
+    return gnss_fail(error,0,0,"");
+}
+int gnss_queue_push(gnss_queue *q,const uint8_t *bytes,size_t length,gnss_error *error)
+{
+    return push(q,bytes,length,0,error);
+}
+int gnss_queue_push_final(gnss_queue *q,const uint8_t *bytes,size_t length,gnss_error *error)
+{
+    return push(q,bytes,length,1,error);
 }
 static int silence(gnss_queue *q,gnss_queue_sample *out,int fault,gnss_error *error)
 {
     if(fault) {q->fault=fault;q->state=GNSS_QUEUE_FAULT;}
     *out=(gnss_queue_sample){.sample=q->sample,.generation=q->generation,.silent=1,.fault=q->fault};
-    if(q->sample!=UINT64_MAX) ++q->sample;
+    if(q->state!=GNSS_QUEUE_DONE && q->sample!=UINT64_MAX) ++q->sample;
     return gnss_fail(error,q->fault,0,q->fault?"Latched parameter/numeric fault":"");
 }
 int gnss_queue_tick(gnss_queue *q,gnss_queue_sample *out,gnss_error *error)
 {
     if(!q || !out) return gnss_fail(error,GNSS_E_ARGUMENT,0,"Missing queue/sample");
     if(q->state==GNSS_QUEUE_FAULT) return silence(q,out,q->fault,error);
-    if(q->sample==UINT64_MAX) return silence(q,out,GNSS_E_RANGE,error);
     int at_end=q->state==GNSS_QUEUE_RUNNING && q->sample==q->active.end_sample;
+    if(q->state==GNSS_QUEUE_DONE || (at_end && !q->count && q->sealed)) {
+        q->state=GNSS_QUEUE_DONE;
+        return silence(q,out,0,error);
+    }
+    if(q->sample==UINT64_MAX) return silence(q,out,GNSS_E_RANGE,error);
     if(at_end || (q->state==GNSS_QUEUE_READY && q->count && q->sample==q->pending[q->head].apply_sample)) {
         if(!q->count) return silence(q,out,GNSS_E_STALE,error);
-        q->active=q->pending[q->head];q->head=(q->head+1)%8;--q->count;q->event_index=0;
+        q->active=q->pending[q->head];q->head=(q->head+1)%GNSS_QUEUE_DEPTH;--q->count;q->event_index=0;
         for(unsigned k=0;k<q->active.channel_count;++k) {
             gnss_wire_channel *c=&q->active.channel[k];
             if(q->active.kind==GNSS_FRAME_INIT) q->value[c->slot]=c->value;
