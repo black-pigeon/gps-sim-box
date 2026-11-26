@@ -179,7 +179,7 @@ void gnss_radio_close(struct gnss_radio *radio);
 
 ### T05：可移植 PS 算法库与参数 ABI
 
-2026-11-25 GPS软件子集已实现于 `app/gnss/`：RINEX2/SEM、同源量化、完整LNAV、传播、固定通道场景及样本符号事件；主机30分钟遍历、ARM交叉编译和独立MATLAB对照通过。以下复合条目中的BDT、定点/线协议、队列与板端运行仍未完成，不能将T05整项标为完成。接口见 `../../ps-scene.md`。
+2026-11-25 GPS软件子集已实现于 `app/gnss/`：RINEX2/SEM、同源量化、完整LNAV、传播、固定通道场景及样本符号事件；主机30分钟遍历、ARM交叉编译和独立MATLAB对照通过。2026-11-26 接通 GPS 定点、线协议及主机队列，见 [GPS1](../../ps-pl-abi.md) 和 [误差预算](../../ps-numeric-budget.md)。以下复合条目中的 BDT、30 分钟逐帧供帧与板端运行仍待完成。
 
 **新增：** `core/include/gnss_scene.h`、`core/src/{time,rinex,orbit,range,scene,gps_lnav,wire}.c`、`include/gnss_wire.h`、`tests/core/`、`tests/crossmodel/compare_epochs.py`。
 **输入：** T02/T04 与 M0 ABI；**输出：** 主机和 ARM 相同的场景 API、可序列化 EpochFrame。
