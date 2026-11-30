@@ -1,0 +1,18 @@
+{
+  "firmware": "e200-gnss-rf-ab-12-web",
+  "shell": "0x474e000c",
+  "rf_autostart": false,
+  "max_duration_s": null,
+  "manual_stop": true,
+  "nav_upload": "boot-local GPS RINEX 2.x",
+  "files": {
+    "uEnv.txt": "19e75c5ead8f7682bca639a8e18495c44b38dd8be226dd431ae69e527e0b2fde",
+    "rootfs-gnss-rf-ab-12-web-session-tx30.cpio.gz": "38fd1495f23d2cc61348a89a2e62bfed87023fe398ab847c440ba65c43259064"
+  },
+  "recent": {
+    "path": "/usr/share/e200-gnss-data/brdc3330.26n",
+    "week": 2447,
+    "tow": 63000,
+    "sha256": "fdac191dab7455a59cc1e3030b5e7938ee9606153a88af4bf22f32b9deb8034d"
+  }
+}
