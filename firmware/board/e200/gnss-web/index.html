@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; form-action 'none'; base-uri 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>E200 · GNSS 场景</title>
+<link rel="icon" href="data:,">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #eef3f8; color: #162c44; font: 16px/1.55 system-ui, sans-serif; }
+  main { width: min(100% - 2rem, 42rem); margin: clamp(1rem, 5vw, 3rem) auto; }
+  h1 { margin: 0 0 .4rem; font-size: clamp(1.5rem, 5vw, 2rem); }
+  p { margin: 0 0 1rem; }
+  .note { color: #40536b; }
+  form { padding: clamp(1rem, 4vw, 1.5rem); border-radius: .7rem; background: white; border: 1px solid #d3dfeb; }
+  .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: .85rem; }
+  label { display: block; min-width: 0; font-weight: 550; }
+  input { display: block; width: 100%; min-width: 0; margin-top: .25rem; padding: .55rem; border: 1px solid #889bb0; border-radius: .35rem; background: white; color: inherit; font: inherit; }
+  .actions { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: 1.3rem; }
+  button { padding: .55rem .85rem; border: 1px solid #215a97; border-radius: .35rem; background: white; color: #215a97; font: inherit; font-weight: 600; cursor: pointer; }
+  button:disabled { opacity: .55; cursor: not-allowed; }
+  button[value="digital"], #tx-start { background: #215a97; color: white; }
+  #digital-card { margin-top: 1rem; padding: 1.15rem 1.5rem; background: white; border: 1px solid #d3dfeb; border-radius: .7rem; }
+  #digital-card h2 { margin: 0 0 .4rem; font-size: 1.2rem; }
+  #digital-card p { margin: .4rem 0; }
+  #digital-report { overflow-wrap: anywhere; white-space: pre-line; }
+  #tx-card { margin-bottom: 1rem; padding: 1rem; border: 1px solid #d3dfeb; background: white; border-radius: .7rem; }
+  #tx-card h2 { margin: 0; font-size: 1.2rem; }
+  #tx-report { white-space: pre-line; overflow-wrap: anywhere; }
+  #track-map { width: 100%; aspect-ratio: 2; background: #e5f1fa; border: 1px solid #889bb0; display: block; margin-top: .5rem; }
+  #track-points { max-height: 10rem; overflow: auto; }
+  #track-panel { margin-top: .8rem; }
+  #track-panel p { margin: .45rem 0; }
+  #status { margin: .75rem 0 0; min-height: 1.55em; }
+</style>
+</head>
+<body>
+<main>
+  <h1>E200 · GNSS 场景</h1>
+  <p><strong>GPS L1 C/A</strong></p>
+  <p class="note">设置一个静态位置，或在地图上按顺序添加轨迹点。E200 仅负责发射；接收机结果另外查看。</p>
+  <form id="scene">
+    <div class="fields">
+      <label>纬度（°）<input name="lat" type="number" min="-90" max="90" step="any" placeholder="-90 至 90" required></label>
+      <label>经度（°）<input name="lon" type="number" min="-180" max="180" step="any" placeholder="-180 至 180" required></label>
+      <label>WGS‑84 椭球高（m）<input name="height_m" type="number" min="-500" max="100000" step="any" value="0" required></label>
+      <label>导出草稿时间（UTC）<input name="epoch" type="datetime-local" min="1980-01-06T00:00:00" max="9999-12-31T23:59:59" step="1" required></label>
+      <label>时长（秒）<input name="duration_s" type="number" min="1" max="120" step="1" value="120" required></label>
+      <label>TX1 衰减（dB）<input name="attenuation_db" type="number" min="0" max="78" step="0.25" value="60" required></label>
+    </div>
+    <label for="tx-mode">发射模式</label>
+    <select id="tx-mode"><option value="static">静态点</option><option value="track">地图轨迹</option></select>
+    <div id="track-panel" hidden>
+      <p class="note">先在上方输入首点的大致经纬度，再点「定位到输入坐标」。放大地图后点击选点，或用上方输入框手动添加精确坐标。轨迹开始前在首点停留 45 秒，最后停留 5 秒。</p>
+      <div class="actions">
+        <button type="button" id="map-center">定位到输入坐标</button><button type="button" id="map-world">全图</button>
+        <button type="button" id="map-more">＋ 放大</button><button type="button" id="map-less">－ 缩小</button>
+      </div>
+      <svg id="track-map" viewBox="0 0 360 180" role="img" aria-label="离线坐标地图，点击添加轨迹点">
+        <image href="/coastline.svg" x="0" y="0" width="360" height="180"></image>
+        <polyline id="track-line" fill="none" stroke="#1756af" stroke-width="2" vector-effect="non-scaling-stroke"></polyline>
+        <g id="map-points"></g>
+      </svg>
+      <p class="note" id="map-cursor">Natural Earth 海岸线 · 不含街道底图</p>
+      <div class="actions"><button type="button" id="track-add">添加输入坐标</button>
+        <button type="button" id="track-undo">撤销一点</button><button type="button" id="track-reset">清空轨迹</button></div>
+      <ol id="track-points"></ol>
+    </div>
+    <div class="actions">
+      <button type="submit" value="save">保存到浏览器</button>
+      <button type="submit" value="export">导出 JSON</button>
+      <button type="button" value="digital" id="digital-run" disabled>运行 FPGA 数字验证</button>
+    </div>
+    <p id="status" role="status"></p>
+  </form>
+  <section id="tx-card" aria-labelledby="tx-title">
+    <h2 id="tx-title">板端发射</h2>
+    <p class="note">TX 使用内置历史星历：2022-01-01 00:13:42 UTC。上面的导出草稿时间不用于发射。</p>
+    <div class="actions"><button type="button" id="tx-start" disabled>开始发送</button><button type="button" id="tx-stop" disabled>停止发送</button></div>
+    <p id="tx-report" aria-live="polite">正在读取板端状态…</p>
+  </section>
+  <section id="digital-card" aria-labelledby="digital-title">
+    <h2 id="digital-title">板端数字验证</h2>
+    <p class="note">仅使用上面的经纬度、椭球高和时长。使用固定历史星历（2022-01-01 00:00:00 UTC）；草稿时间和 TX1 衰减不会下发。</p>
+    <p id="digital-capability" aria-live="polite">正在检查 FPGA 位流…</p>
+    <p id="digital-report" aria-live="polite">未运行。</p>
+  </section>
+</main>
+<script>
+'use strict';
+const form = document.querySelector('#scene');
+const status = document.querySelector('#status');
+const key = 'e200-gnss-scene-v1';
+const fields = ['lat', 'lon', 'height_m', 'duration_s', 'attenuation_db'];
+form.elements.epoch.value = new Date().toISOString().slice(0, 19);
+try {
+  const saved = JSON.parse(localStorage.getItem(key));
+  if (saved?.schema === key) {
+    for (const field of fields) {
+      const input = form.elements[field];
+      const initial = input.value;
+      if (Number.isFinite(saved[field])) input.value = saved[field];
+      if (!input.validity.valid) input.value = initial;
+    }
+    if (typeof saved.epoch === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(saved.epoch)) {
+      const initial = form.elements.epoch.value;
+      form.elements.epoch.value = saved.epoch.slice(0, -1);
+      if (!form.elements.epoch.validity.valid) form.elements.epoch.value = initial;
+    }
+  }
+} catch { /* Storage can be unavailable; export still works. */ }
+form.addEventListener('input', () => { status.textContent = ''; });
+form.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const time = form.elements.epoch.value;
+  const epoch = (time.length === 16 ? `${time}:00` : time) + 'Z';
+  const scene = { schema: key, signal: 'gps-l1-ca', mode: 'static', epoch };
+  for (const field of fields) scene[field] = form.elements[field].valueAsNumber;
+  const json = JSON.stringify(scene, null, 2);
+  if (event.submitter?.value === 'export') {
+    const url = URL.createObjectURL(new Blob([json + '\n'], {type: 'application/json'}));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'e200-gnss-scene.json';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    status.textContent = '已导出 JSON。';
+  } else {
+    try {
+      localStorage.setItem(key, json);
+      status.textContent = '已保存到当前浏览器。';
+    } catch {
+      status.textContent = '浏览器无法保存，仍可导出 JSON。';
+    }
+  }
+});
+
+const digitalButton = document.querySelector('#digital-run');
+const capabilityLine = document.querySelector('#digital-capability');
+const report = document.querySelector('#digital-report');
+const endpoint = '/cgi-bin/digital';
+const digitalFields = ['lat', 'lon', 'height_m', 'duration_s'];
+const numbers = new Intl.NumberFormat('en-US');
+let digitalReady = false, busy = false, lastInput = null, lastReport = '';
+const readDigital = () => digitalFields.map((field) => form.elements[field].valueAsNumber);
+function renderReport() {
+  const changed = lastInput && readDigital().some((value, i) => value !== lastInput[i]);
+  report.textContent = (changed ? '以下是上次运行，当前输入未验证。\n' : '') + lastReport;
+}
+async function callDigital(options, timeout) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeout);
+  try {
+    const response = await fetch(endpoint, {...options, signal: controller.signal, cache: 'no-store'});
+    return await response.json();
+  } finally { clearTimeout(timer); }
+}
+async function checkCapability() {
+  try {
+    const data = await callDigital({}, 5000);
+    digitalReady = data.state === 'ready';
+    capabilityLine.textContent = digitalReady ? '检测到数字专用位流，可以提交验证。' :
+      data.state === 'unsupported' ? '当前位流不支持独立数字验证。' : '数字接口不可用。';
+  } catch { capabilityLine.textContent = '数字接口不可用，请检查板端服务。'; }
+  digitalButton.disabled = !digitalReady || busy;
+}
+const summary = (v) => `场景：纬度 ${v[0]}°，经度 ${v[1]}°，椭球高 ${v[2]} m，时长 ${v[3]} s`;
+const reasons = {
+  scene_outside_coverage: '此位置在内置场景中无法组成测试所需的卫星通道。',
+  scene_data_unavailable: '板端历史星历或场景数据不可用。',
+  mailbox_not_idle: 'FPGA 邮箱未处于空闲，未启动本次验证。',
+  mailbox_unavailable: 'FPGA 邮箱忙、无法访问或不可用。',
+  cleanup_unconfirmed: '未确认 FPGA 回到空闲；检查板端后再运行。',
+  fpga_fault: 'FPGA 报告故障。',
+  arm_unconfirmed: '未收到 FPGA 启动确认。',
+  run_unconfirmed: 'FPGA 未返回完整的预期结果。',
+  evidence_mismatch: '帧数、样本数、IQ 或清理状态未通过核对。',
+};
+form.addEventListener('input', () => { if (lastInput && !busy) renderReport(); });
+digitalButton.addEventListener('click', async () => {
+  if (!digitalReady || busy) return;
+  for (const field of digitalFields) if (!form.elements[field].reportValidity()) return;
+  const values = readDigital();
+  if (values[3] > 60) { report.textContent = '数字验证时长最多 60 秒。'; return; }
+  busy = true;
+  digitalButton.disabled = true;
+  report.textContent = `等待板端回执…\n${summary(values)}`;
+  lastInput = values;
+  try {
+    const r = await callDigital({method: 'POST', headers: {'Content-Type': 'application/vnd.e200.scene'},
+      body: values.join(',')}, (values[3] + 25) * 1000);
+    if (r.state === 'unsupported') {
+      digitalReady = false;
+      capabilityLine.textContent = '当前位流不支持独立数字验证。';
+    }
+    const received = [r.lat, r.lon, r.height_m, r.duration_s];
+    if (!r.run_id) {
+      lastReport = `${r.state === 'unsupported' ? '板端未接受：位流不支持。' : '未收到可核对的运行回执。'}\n${summary(values)}`;
+    } else if (received.some((value, i) => value !== values[i])) {
+      lastReport = `回执中的场景与请求不符，不能判定本次结果。\n${summary(values)}`;
+    } else {
+      const pass = r.state === 'done' && r.armed && r.fpga_state === 'done' && r.cleanup === 'idle' &&
+        r.counters_valid && r.frames === 10 * values[3] && r.samples === 7680000 * values[3] &&
+        r.clipped === 0 && r.nonzero_iq === true;
+      const title = pass ? '数字验证通过（不代表射频输出）' : `数字验证未通过：${reasons[r.reason] || '缺少预期的 FPGA 回读证据。'}`;
+      const states = {idle: '空闲', running: '运行', done: '完成', fault: '故障'};
+      const cleanup = {idle: '已回到空闲', unconfirmed: '未确认', not_started: '未执行'};
+      lastReport = `${title}\n${summary(received)}\n运行编号：${r.run_id}\n` +
+        `启动确认：${r.armed ? '已收到' : '未收到'}；FPGA 状态：${states[r.fpga_state] || '未知'}\n` +
+        `确认帧数：${r.fpga_state === 'unknown' ? '—' : numbers.format(r.frames)} / ${numbers.format(r.expected_frames)}\n` +
+        `样本数：${r.counters_valid ? numbers.format(r.samples) : '—'} / ${numbers.format(r.expected_samples)}\n` +
+        `非零 IQ：${r.nonzero_iq ? '已观测' : '未观测'}；削顶：${r.counters_valid ? numbers.format(r.clipped) : '—'}；清理：${cleanup[r.cleanup] || '未知'}`;
+      if (r.cleanup === 'unconfirmed') {
+        digitalReady = false;
+        capabilityLine.textContent = '未确认 FPGA 已回到空闲，请先检查板端。';
+      }
+    }
+  } catch {
+    lastReport = `回执丢失或超时，板端可能已运行。未自动重试，请先检查板端。\n${summary(values)}`;
+    digitalReady = false;
+  } finally {
+    busy = false;
+    digitalButton.disabled = !digitalReady;
+    renderReport();
+  }
+});
+checkCapability();
+</script>
+<script src="/tx.js" defer></script>
+</body>
+</html>

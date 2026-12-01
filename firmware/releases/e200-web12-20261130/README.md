@@ -15,11 +15,12 @@ patch preserves release source bytes and adds the two packaging helpers.
 root, `sha256sum -c firmware/releases/e200-web12-20261130/SHA256SUMS` verifies
 the original local artifacts and the retained FPGA bitstream.
 
-The only active Vivado project for this release is
-`artifacts/e200-ps-pl/expanded-lane-spike.GMtG0T/full-board-12-sat-slice/out/project/e200_gnss.xpr`.
-Keep its adjacent `out/*.mem` and the `full-board-12-sat-slice/source/` tree
-with it. Private FPGA sources, generated projects and installation images
-are kept locally outside Git.
+The retained GPIO bitstream in `artifacts/` is independent of the current
+Vivado project, which now uses the [unified register map](../e200-unified-regs/README.md).
+Use `E200_GNSS_UNIFIED_REGS=0` with `fpga/e200_gnss/vivado/source/build.tcl` to
+regenerate the GPIO profile in a separate output directory. The original
+generated project was archived locally. Private FPGA sources, generated
+projects and installation images are kept locally outside Git.
 
 ## Rebuild the installed PS and rootfs
 

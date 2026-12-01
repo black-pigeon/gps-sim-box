@@ -11,6 +11,8 @@ struct gnss_ps_stream {
     uint64_t next,frames;
     uint8_t bytes[GNSS_WIRE_MAX_BYTES];
     size_t cached_length;
+    gnss_ps_observer_fn observer;
+    void *observer_context;
 };
 
 int gnss_ps_stream_open(const gnss_scene *scene,const gnss_ps_stream_config *cfg,
@@ -36,6 +38,16 @@ int gnss_ps_stream_open(const gnss_scene *scene,const gnss_ps_stream_config *cfg
 
 void gnss_ps_stream_free(gnss_ps_stream *s) {free(s);}
 
+void gnss_ps_stream_set_observer(gnss_ps_stream *s,gnss_ps_observer_fn observer,void *context)
+{
+    if(s) {s->observer=observer;s->observer_context=context;}
+}
+
+static void observe(gnss_ps_stream *s,gnss_ps_stage stage,int status)
+{
+    if(s->observer) s->observer(s->observer_context,stage,status);
+}
+
 int gnss_ps_stream_get_info(const gnss_ps_stream *s,gnss_ps_stream_info *out,gnss_error *error)
 {
     if(!s || !out) return gnss_fail(error,GNSS_E_ARGUMENT,0,"Missing PS stream or status output");
@@ -57,12 +69,16 @@ int gnss_ps_stream_service(gnss_ps_stream *s,unsigned pending,gnss_ps_submit_fn 
         int rc;
         if(!s->cached_length) {
             gnss_wire_frame frame;
+            observe(s,GNSS_PS_GENERATE,0);
             rc=gnss_scene_wire_frame(s->scene,&s->config.wire,s->next,count,&frame,error);
-            if(rc) return rc;
+            if(rc) {observe(s,GNSS_PS_FRAME_RESULT,rc);return rc;}
+            observe(s,GNSS_PS_ENCODE,0);
             rc=gnss_wire_encode(&frame,s->bytes,sizeof(s->bytes),&s->cached_length,error);
-            if(rc) return rc;
+            if(rc) {observe(s,GNSS_PS_FRAME_RESULT,rc);return rc;}
         }
+        observe(s,GNSS_PS_SUBMIT,0);
         rc=submit(context,s->bytes,s->cached_length,count==total-s->next,error);
+        observe(s,GNSS_PS_FRAME_RESULT,rc);
         if(rc) return rc;
         s->cached_length=0;s->next+=count;++s->frames;
     }

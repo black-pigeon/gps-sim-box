@@ -1,0 +1,25 @@
+#!/bin/sh
+
+start() {
+    if [ ! -s /etc/e200-ssh/host_key ] || [ ! -s /root/.ssh/authorized_keys ]; then
+        echo 'Dropbear: skipped (lab keys not provisioned)'
+        return 1
+    fi
+
+    echo 'Starting Dropbear on 192.168.3.122:22 (public keys only)'
+    umask 077
+    start-stop-daemon -S -q -p /var/run/dropbear.pid --exec /usr/sbin/dropbear -- \
+        -P /var/run/dropbear.pid -p 192.168.3.122:22 \
+        -r /etc/e200-ssh/host_key
+}
+
+stop() {
+    start-stop-daemon -K -q -p /var/run/dropbear.pid --exec /usr/sbin/dropbear
+}
+
+case "$1" in
+    start) start ;;
+    stop) stop ;;
+    restart) stop; start ;;
+    *) echo "Usage: $0 {start|stop|restart}" >&2; exit 1 ;;
+esac

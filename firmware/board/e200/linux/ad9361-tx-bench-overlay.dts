@@ -1,0 +1,19 @@
+/dts-v1/;
+/plugin/;
+
+/ {
+	fragment@0 {
+		target-path = "/axi/spi@e0006000";
+		__overlay__ {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			/* Explicit bench bind; the baseline image has no AD9361 driver. */
+			ad9361@0 {
+				compatible = "adi,ad9361";
+				reg = <0>;
+				spi-max-frequency = <1000000>;
+			};
+		};
+	};
+};

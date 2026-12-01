@@ -76,6 +76,28 @@ int main(int argc,char **argv)
         assert(ep.channel[0].phase.bit_index+1==events[k].bit_index);
     }
     gnss_scene_free(scene);scene=NULL;
+    /* A long, high-rate moving window can put the interpolated probe outside
+     * the useful bracket. Every event must still be the first exact sample. */
+    cfg.duration_ms=10000;cfg.velocity_mps[1]=900;
+    cfg.atmosphere.models=GNSS_PROPAGATION_NOMINAL;
+    memcpy(cfg.atmosphere.gps_alpha,utc.alpha,sizeof(utc.alpha));
+    memcpy(cfg.atmosphere.gps_beta,utc.beta,sizeof(utc.beta));
+    assert(!gnss_scene_open(&cross_table,&bank,&cfg,&scene,&error));
+    gnss_symbol_event long_events[512];
+    assert(!gnss_scene_symbol_events(scene,0,0,1000000000,long_events,512,&count,&error));
+    assert(count>=500 && count<=502 && long_events[0].sample==0);
+    for(size_t k=1;k<count;++k) {
+        uint64_t at=long_events[k].sample;
+        assert(at>long_events[k-1].sample && at<1000000000);
+        assert(long_events[k].bit_index==long_events[k-1].bit_index+1);
+        assert(!gnss_scene_epoch_at(scene,at,&ep,&error));
+        assert(ep.channel[0].phase.bit_index==long_events[k].bit_index
+            && ep.channel[0].phase.sign==long_events[k].sign);
+        assert(!gnss_scene_epoch_at(scene,at-1,&ep,&error));
+        assert(ep.channel[0].phase.bit_index+1==long_events[k].bit_index);
+    }
+    gnss_scene_free(scene);scene=NULL;
+    cfg.velocity_mps[1]=0;cfg.atmosphere=(gnss_atmosphere){0};
     /* Select the closest healthy record before applying the elevation mask.
      * Do not fall back to an older orbit just because it is above the mask. */
     gnss_ephemeris pair[2]={

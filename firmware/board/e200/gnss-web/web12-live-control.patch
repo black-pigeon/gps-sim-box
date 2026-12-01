@@ -1,0 +1,260 @@
+--- a/app/ps/static_scene.c
++++ b/app/ps/static_scene.c
+@@ -6,6 +6,7 @@
+ #include <stdlib.h>
+ #include <string.h>
+ #include "static_scene.h"
++#include "../../firmware/board/e200/gnss-web/tx-common.h"
+ 
+ struct scenario {
+     gnss_scene_config config;
+@@ -247,7 +248,10 @@
+         s.leap_day=1;
+     }
+     if(seconds<min_seconds) return fail(e,GNSS_E_RANGE,0,"Duration does not cover selected GPS start profile","");
+-    if(models>GNSS_PROPAGATION_NOMINAL || seconds>(tx?120u:60u) || !wgs84(lat,lon,height,s.config.receiver_m))
++#ifdef E200_WEB12
++    if(tx) s.config.max_channels=12;
++#endif
++    if(models>GNSS_PROPAGATION_NOMINAL || seconds>(tx?E200_TX_MAX_SECONDS:60u) || !wgs84(lat,lon,height,s.config.receiver_m))
+         return fail(e,GNSS_E_RANGE,0,"Invalid static web scene","");
+     return open_scene(rinex,&s,out,settings,4,path,points,e);
+ }
+@@ -283,7 +287,7 @@
+     unsigned seconds,unsigned models,gnss_web_gps_start start,const gnss_gps_time *recent,
+     gnss_scene **out,gnss_scene_config *settings,gnss_error *e)
+ {
+-    if(!waypoints || !count || count>GNSS_SCENE_MAX_WAYPOINTS || (count>1 && seconds<60) || seconds>120)
++    if(!waypoints || !count || count>GNSS_SCENE_MAX_WAYPOINTS || (count>1 && seconds<60) || seconds>E200_TX_MAX_SECONDS)
+         return fail(e,GNSS_E_RANGE,0,"Invalid route count or duration","");
+     if(start!=GNSS_WEB_GPS_START_LEGACY && count!=1)
+         return fail(e,GNSS_E_RANGE,0,"Invalid start profile for web TX scene","");
+--- a/app/ps/e200_v3.h
++++ b/app/ps/e200_v3.h
+@@ -10,6 +10,9 @@
+ int gnss_e200_v4_nav_run(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,gnss_error *error);
+ int gnss_e200_tx_cancelled(int fd);
+ int gnss_e200_v4_web_tx_run(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,int cancel_fd,gnss_error *error);
++/* The callback runs in the stream owner and returns nonzero to end the session. */
++int gnss_e200_v4_web_tx_controlled(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,
++    int cancel_fd,int (*control_poll)(void *),void *context,gnss_error *error);
+ int gnss_e200_v4_nav_trace(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,FILE *trace,gnss_error *error);
+ int gnss_e200_v4_nav_capture(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,FILE *frames,FILE *capture,gnss_error *error);
+ /* Read only the always-present shell GPIO; never touch optional AXI slaves. */
+--- a/app/ps/e200_v3.c
++++ b/app/ps/e200_v3.c
+@@ -400,7 +400,7 @@
+ 
+ static int run(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,uint32_t abi,int diagnostic,
+     int starve,int crc_probe,FILE *trace_file,int navigation,FILE *iq_trace,
+-    gnss_e200_digital_result *digital,int stop_fd,gnss_error *e)
++    gnss_e200_digital_result *digital,int stop_fd,int (*control_poll)(void *),void *context,gnss_error *e)
+ {
+     struct mailbox m={.tx={.fd=-1},.rx={.fd=-1},.abi=abi};
+     struct endpoint nav={.fd=-1};
+@@ -511,7 +511,8 @@
+     }
+     for(;;) {
+         int64_t now=monotonic_ms();
+-        if(stopped || gnss_e200_tx_cancelled(stop_fd) || now<0 || now-start>(int64_t)duration_ms+5000) {
++        if(stopped || now<0 || now-start>(int64_t)duration_ms+5000 ||
++            (control_poll ? control_poll(context) : gnss_e200_tx_cancelled(stop_fd))) {
+             rc=fail(e,GNSS_E_IO,"E200 run stopped or exceeded deadline");goto end;
+         }
+         if(diagnostic) {
+@@ -663,46 +664,53 @@
+ 
+ int gnss_e200_v3_run(const gnss_scene *scene,uint32_t duration_ms,gnss_error *e)
+ {
+-    return run(scene,duration_ms,1,E200_ABI,0,0,0,NULL,0,NULL,NULL,-1,e);
++    return run(scene,duration_ms,1,E200_ABI,0,0,0,NULL,0,NULL,NULL,-1,NULL,NULL,e);
+ }
+ 
+ int gnss_e200_v4_run(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,gnss_error *e)
+ {
+-    return run(scene,duration_ms,channels,E200_V4_ABI,0,0,0,NULL,0,NULL,NULL,-1,e);
++    return run(scene,duration_ms,channels,E200_V4_ABI,0,0,0,NULL,0,NULL,NULL,-1,NULL,NULL,e);
+ }
+ 
+ int gnss_e200_v4_diagnose(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,int starve,int crc_probe,gnss_error *e)
+ {
+-    return run(scene,duration_ms,channels,E200_V4_ABI,1,starve,crc_probe,NULL,0,NULL,NULL,-1,e);
++    return run(scene,duration_ms,channels,E200_V4_ABI,1,starve,crc_probe,NULL,0,NULL,NULL,-1,NULL,NULL,e);
+ }
+ 
+ int gnss_e200_v4_trace(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,FILE *trace,gnss_error *e)
+ {
+     if(!trace) return fail(e,GNSS_E_ARGUMENT,"Missing GPS1 frame trace file");
+-    return run(scene,duration_ms,channels,E200_V4_ABI,1,0,0,trace,0,NULL,NULL,-1,e);
++    return run(scene,duration_ms,channels,E200_V4_ABI,1,0,0,trace,0,NULL,NULL,-1,NULL,NULL,e);
+ }
+ 
+ int gnss_e200_v4_nav_run(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,gnss_error *e)
+ {
+-    return run(scene,duration_ms,channels,E200_V4_ABI,1,0,0,NULL,1,NULL,NULL,-1,e);
++    return run(scene,duration_ms,channels,E200_V4_ABI,1,0,0,NULL,1,NULL,NULL,-1,NULL,NULL,e);
+ }
+ 
+ int gnss_e200_v4_web_tx_run(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,int cancel_fd,gnss_error *e)
+ {
+     if(cancel_fd<0) return fail(e,GNSS_E_ARGUMENT,"Missing TX cancellation pipe");
+-    return run(scene,duration_ms,channels,E200_V4_ABI,1,0,0,NULL,1,NULL,NULL,cancel_fd,e);
++    return run(scene,duration_ms,channels,E200_V4_ABI,1,0,0,NULL,1,NULL,NULL,cancel_fd,NULL,NULL,e);
++}
++
++int gnss_e200_v4_web_tx_controlled(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,
++    int cancel_fd,int (*control_poll)(void *),void *context,gnss_error *e)
++{
++    if(cancel_fd<0 || !control_poll) return fail(e,GNSS_E_ARGUMENT,"Missing web TX controls");
++    return run(scene,duration_ms,channels,E200_V4_ABI,1,0,0,NULL,1,NULL,NULL,cancel_fd,control_poll,context,e);
+ }
+ 
+ int gnss_e200_v4_nav_trace(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,FILE *trace,gnss_error *e)
+ {
+     if(!trace) return fail(e,GNSS_E_ARGUMENT,"Missing GPS1 frame trace file");
+-    return run(scene,duration_ms,channels,E200_V4_ABI,1,0,0,trace,1,NULL,NULL,-1,e);
++    return run(scene,duration_ms,channels,E200_V4_ABI,1,0,0,trace,1,NULL,NULL,-1,NULL,NULL,e);
+ }
+ 
+ int gnss_e200_v4_nav_capture(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,FILE *frames,FILE *capture,gnss_error *e)
+ {
+     if(!frames || !capture) return fail(e,GNSS_E_ARGUMENT,"Missing navigation capture files");
+-    return run(scene,duration_ms,channels,E200_V4_ABI,1,0,0,frames,1,capture,NULL,-1,e);
++    return run(scene,duration_ms,channels,E200_V4_ABI,1,0,0,frames,1,capture,NULL,-1,NULL,NULL,e);
+ }
+ 
+ int gnss_e200_v4_digital_run(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,
+@@ -710,5 +718,5 @@
+ {
+     if(!result) return fail(e,GNSS_E_ARGUMENT,"Missing digital validation result");
+     *result=(gnss_e200_digital_result){.terminal=-1};
+-    return run(scene,duration_ms,channels,E200_V4_ABI,1,0,0,NULL,0,NULL,result,-1,e);
+-}
++    return run(scene,duration_ms,channels,E200_V4_ABI,1,0,0,NULL,0,NULL,result,-1,NULL,NULL,e);
++}
+--- a/tools/e200/e200-lvds-check.c
++++ b/tools/e200/e200-lvds-check.c
+@@ -6,6 +6,7 @@
+ #include <stdbool.h>
+ #include <stdint.h>
+ #include <stdio.h>
++#include <poll.h>
+ #include <stdlib.h>
+ #include <sys/stat.h>
+ #include <string.h>
+@@ -466,7 +467,7 @@
+     uint32_t capability=0;
+     struct stat cancel_pipe;
+     if (fstat(STDIN_FILENO, &cancel_pipe) || !S_ISFIFO(cancel_pipe.st_mode) ||
+-        !tx_uint(argv[2], 120, &seconds) || seconds < (count > 1 ? 60u : 1u) ||
++        !tx_uint(argv[2], E200_TX_MAX_SECONDS, &seconds) || seconds < (count > 1 ? 60u : 1u) ||
+         !tx_uint(argv[3], E200_TX_ATTEN_LIMIT, &value) || value % TX_ATTEN_STEP_MDB ||
+         gnss_e200_tx_cancelled(STDIN_FILENO)) {
+         fputs("Invalid or cancelled resident web TX request\n", stderr);
+@@ -536,6 +537,26 @@
+     return rc;
+ }
+ 
++static int web_radio_control(void *context)
++{
++    struct ad9361_rf_phy *phy = context;
++    struct pollfd control = {.fd = STDIN_FILENO, .events = POLLIN};
++    int ready = poll(&control, 1, 0);
++    if (ready <= 0) return ready < 0 && errno != EINTR;
++    if (control.revents != POLLIN) return 1; /* EOF takes precedence over queued writes. */
++    uint32_t requested, readback;
++    if (read(control.fd, &requested, sizeof(requested)) != sizeof(requested) ||
++        !e200_web12_attenuation(requested) ||
++        ad9361_set_tx_attenuation(phy, TX1, requested) < 0 ||
++        ad9361_get_tx_attenuation(phy, TX1, &readback) < 0 || readback != requested) {
++        fputs("TX1 attenuation update could not be confirmed\n", stderr);
++        return 1;
++    }
++    printf("E200 WEB SET_ATTEN %" PRIu32 "\n", readback);
++    fflush(stdout);
++    return 0;
++}
++
+ static int navigation_rf(struct ad9361_rf_phy *phy, struct navigation_capture *capture)
+ {
+     struct axi_adc *adc = phy->rx_adc;
+@@ -606,8 +627,8 @@
+     printf("RF bench armed: TX LO=%" PRIu64 " Hz locked; bandwidth=%" PRIu32
+            " Hz; TX1 bridge, TX2 ZERO; TX1 attenuation=%" PRIu32 " mdB; duration=%" PRIu32 " ms\n",
+            lo, bandwidth, tx1, capture->settings.duration_ms);
+-    int rc = capture->web ? gnss_e200_v4_web_tx_run(capture->scene, capture->settings.duration_ms,
+-        capture->settings.max_channels, STDIN_FILENO, &error) :
++    int rc = capture->web ? gnss_e200_v4_web_tx_controlled(capture->scene, capture->settings.duration_ms,
++        capture->settings.max_channels, STDIN_FILENO, web_radio_control, phy, &error) :
+         gnss_e200_v4_nav_trace(capture->scene, capture->settings.duration_ms,
+             capture->settings.max_channels, capture->frames, &error);
+     if (rc)
+--- a/firmware/board/e200/gnss-web/index.html
++++ b/firmware/board/e200/gnss-web/index.html
+@@ -46,7 +46,7 @@
+       <label>经度（°）<input name="lon" type="number" min="-180" max="180" step="any" placeholder="-180 至 180" required></label>
+       <label>WGS‑84 椭球高（m）<input name="height_m" type="number" min="-500" max="100000" step="any" value="0" required></label>
+       <label>导出草稿时间（UTC）<input name="epoch" type="datetime-local" min="1980-01-06T00:00:00" max="9999-12-31T23:59:59" step="1" required></label>
+-      <label>时长（秒）<input name="duration_s" type="number" min="1" max="120" step="1" value="120" required></label>
++      <label>时长（秒）<input name="duration_s" type="number" min="1" max="300" step="1" value="120" required></label>
+       <label>TX1 衰减（dB）<input name="attenuation_db" type="number" min="30" max="89.75" step="0.25" value="89.75" required></label>
+     </div>
+     <label for="tx-mode">发射模式</label>
+@@ -77,7 +77,7 @@
+   <section id="tx-card" aria-labelledby="tx-title">
+     <h2 id="tx-title">板端发射</h2>
+     <p class="note">GPS 广播星历：brdc0010.22n。固定从 2022-01-01 00:13:42 UTC 回放，草稿时间仅用于导出。61.44 MSPS / 36 MHz，最多 12 颗可用卫星等幅输出。</p>
+-    <div class="actions"><button type="button" id="tx-start" disabled>开始发送</button><button type="button" id="tx-stop" disabled>停止发送</button></div>
++    <div class="actions"><button type="button" id="tx-start" disabled>开始发送</button><button type="button" id="tx-atten" disabled>应用 TX1 衰减</button><button type="button" id="tx-stop" disabled>停止发送</button></div>
+     <p id="tx-report" aria-live="polite">正在读取板端状态…</p>
+   </section>
+   <section id="digital-card" aria-labelledby="digital-title">
+@@ -227,6 +227,6 @@
+ });
+ checkCapability();
+ </script>
+-<script src="/tx.js" defer></script>
++<script src="/tx-live.js" defer></script>
+ </body>
+ </html>
+--- a/firmware/board/e200/gnss-web/tx.js
++++ b/firmware/board/e200/gnss-web/tx.js
+@@ -10,7 +10,7 @@
+     stopping: '停止请求已接受，等待板端确认。', done: '发送完成，板端已确认静音。',
+     stopped: '发送已停止。', failed: '本次发送未完成。', cleanup_unconfirmed: '未确认停机清理，后续启动已禁止。',
+     unavailable: '当前没有可用的导航 TX 服务。', link_not_configured: '板端尚未配置屏蔽链路。',
+-    below_link_floor: '设置低于当前链路允许的最小衰减。', busy: '已有一次发送在运行。', no_matching_run: '当前运行已变化，请查看板端状态。'};
++    below_link_floor: '设置低于当前链路允许的最小衰减。', attenuation_busy: '当前无法调整衰减，等待上一笔回读或进入发送状态。', busy: '已有一次发送在运行。', no_matching_run: '当前运行已变化，请查看板端状态。'};
+   const reason = {deadline: '板端超时', preflight: '未通过板端检查（时钟、设备占用或场景参数）',
+     evidence: '运行回执不完整或顺序错误', runner_failed: '板端执行失败',
+     user_stop: '手动停止', cleanup: '停机未确认'};
+@@ -81,6 +81,7 @@
+     const r = snapshot;
+     $('tx-start').disabled = working || !r?.link_enabled || [...active, 'cleanup_unconfirmed', 'unavailable'].includes(r.state);
+     $('tx-stop').disabled = working || !r?.run_id || !active.includes(r.state) || r.state === 'stopping';
++    $('tx-atten').disabled = working || r?.state !== 'running' || !r.link_enabled || r.pending_attenuation_mdb != null;
+     const lines = [error, r ? labels[r.state] || '板端状态未知。' : '正在读取板端状态…'];
+     if (r && 'link_enabled' in r) lines.push(r.link_enabled ? `链路最小 TX1 衰减：${r.min_attenuation_mdb / 1000} dB` : '链路尚未启用，不能发射。');
+     if (r?.run_id) {
+@@ -89,6 +90,7 @@
+         `TX1 衰减：设置 ${r.attenuation_mdb / 1000} dB，寄存器回读 ${r.attenuation_readback_mdb == null ? '—' : `${r.attenuation_readback_mdb / 1000} dB`}`,
+         `FPGA 启动：${r.armed ? '已确认' : '未确认'} · DAC 排空：${r.drained ? '已确认' : '未确认'} · 停机清理：${({confirmed: '已确认', unconfirmed: '未确认', not_started: '未执行', pending: '等待'})[r.cleanup] || '未知'}`);
+     }
++    if (r?.pending_attenuation_mdb != null) lines.push(`等待回读 TX1 衰减 ${r.pending_attenuation_mdb / 1000} dB`);
+     if (reason[r?.reason]) lines.push(reason[r.reason]);
+     $('tx-report').textContent = lines.filter(Boolean).join('\n');
+   }
+@@ -137,6 +139,13 @@
+       if (point) send(['start', ...point, time, mdb].join(','));
+     }
+   };
++  $('tx-atten').onclick = () => {
++    const attenuation = inputs.attenuation_db;
++    if ($('tx-atten').disabled || !attenuation.reportValidity()) return;
++    const mdb = Math.round(1000 * attenuation.valueAsNumber);
++    if (mdb < snapshot.min_attenuation_mdb) { error = labels.below_link_floor; render(); return; }
++    send(`atten,${snapshot.run_id},${mdb}`);
++  };
+   $('tx-stop').onclick = () => { if (snapshot?.run_id) send(`stop,${snapshot.run_id}`); };
+   async function poll() { await refresh(); setTimeout(poll, 1000); }
+   poll();

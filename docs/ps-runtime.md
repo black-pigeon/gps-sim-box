@@ -24,4 +24,29 @@ make ps-arm-static
 
 `gnss_ps_stream` 由单个调用线程持有，借用 `gnss_scene`，复制帧长度、代次、样本起点、幅度和水位配置。启动时以 `pending=0` 服务一次以预填，再用最新的待消费帧数轮询。在 `pending <= low` 时最多补至 `high` 或场景结束。回调须整体接受字节及 `final` 标记，或整体拒绝；仅成功后推进游标。`GNSS_E_CAPACITY` 表示下游背压，下次符合水位的调用会重试该帧。其它错误交由上层处理。正常场景结束等于最后一帧排他样本，软件队列进入 `DONE` 并保持静音；无结束标记而耗尽则锁存欠载故障。
 
-当前 ARM 结果是交叉构建证据。迁移到设备传输时，需另行定义队列快照、接受确认、结束标记的原子提交及设备停止握手；纯软件诊断不验证这些硬件行为。
+静态 ARM 版已在 E200 台架的 RAM 中运行，短测还用临时诊断将 PS 实际生成的帧送入 v2 邮箱校验。优化后，8 星 10.005 秒历史用例的单帧生成、编码和软件校验实测最大 29.1 ms。迁移到实时设备传输仍需队列快照、接受确认、结束标记的原子提交及设备停止握手。见 [实测及 PL 后续验收](e200-pl-bringup.md)。
+
+v3 候选上可用 `gnss-ps run-v3 RINEX 10005` 跑相同历史场景的单星版本。程序独占 TX UIO；确认 `0xA2` 后清空会话，预填至 6 帧或场景结束，再 ARM。运行时约每 1 ms 检查水位，待消费降至 2 帧时补齐；终态核对 PL 提交数和最后样本。`SIGINT`、`SIGTERM` 和错误退出会尝试清空会话。已通过主机联仿和 E200 单星实板验收；v3 试跑后恢复了当时的 v2，台架后来已升级到 v4。`run-v3` 只用于加载了 v3 的板。详见 [ABI](ps-pl-abi.md#e200-v3-单星数字候选abi-0xa2) 和 [实板结果](e200-pl-bringup.md#v3-单星实板结果2026-11-26)。
+
+v4 使用 `gnss-ps run-v4 RINEX duration_ms channels`，要求 `0xA3` 与实际场景通道数都匹配。支持 1–8 星，每星幅度固定为满幅的 0.1，避免八星相加时超出 SC16 范围。沿用 100 ms 参数窗和预填策略，结束时额外报告 `channels` 和 `clipped`。E200 台架 v4 SD 启动后已经通过 2/4/8 星短测。八星 30 分钟数字基线已在板上启动；`max_refill_ms` 是批次耗时，`min_pending` 含末帧排空，不能据此确定排空前队列余量。`make -C firmware fpga-v4-cosim` 可在本机运行 1、2、4、8 星联仿。
+
+### v4 RAM 诊断与静态场景
+
+用独立构建目录交叉编译诊断程序，保留写卡时已实测的 `build/arm-ps-static`：
+
+```sh
+cmake -S . -B build/arm-v4-closeout \
+  -DCMAKE_TOOLCHAIN_FILE=cmake/arm-linux-gnueabihf.cmake \
+  -DGNSS_TESTS=OFF -DGNSS_RADIO=OFF -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_EXE_LINKER_FLAGS=-static
+cmake --build build/arm-v4-closeout --target gnss-ps -j4
+```
+
+- `gnss-ps validate-scene-v4 RINEX CONFIG` 在主机或板端严格读取配置并列出可用 PRN；不访问 UIO。配置示例是 [`scenarios/gps-v4-static.conf`](../scenarios/gps-v4-static.conf)，位置为静态 ECEF 米，时间为完整 GPST 周和周内秒。掩码 bit 0 对应 PRN 1。导航有效期、页面起点和闰秒字段必须显式给出。要求精确的通道数；数据不足时拒绝运行。当前仅支持 GPS RINEX2、模拟 dummy 历书和固定 7.68 MS/s。
+- `gnss-ps run-scene-v4 RINEX CONFIG` 在通过场景校验后独占 v4 邮箱，并使用诊断统计；`run-v4-diag RINEX duration_ms channels` 使用原历史场景。单帧 p99.9 是按 1 ms 分桶的上界；`max_us` 是实测最大值。统计排除预填，重试不会重新生成已缓存的帧。`min_prefinal_pending` 只观察最后一帧入队前的等待队列，`NA` 表示无观测；等待帧数本身不是剩余毫秒数。
+- `gnss-ps status-v4` 用同一邮箱锁读取状态。只在空闲和终态拼接 64 位样本号；活动状态下的 IQ 回读只作为有输出的证据。诊断会在 `CLEAR` 前记录终态 IQ，再核对会话回到空闲。
+- `run-v4-starve` 故意在 6 帧后停止供帧；场景需长于 600 ms。`run-v4-crc` 故意损坏首帧 CRC，验证拒收不改变队列并使用原缓存重试。`tools/e200/board-v4-check.sh` 另测 `SIGKILL` 后由 PL 独立进入故障及新会话恢复。这些命令用于专用数字诊断，不应在别的会话之外并行打开同一邮箱。
+
+## 导航 DAC 会话候选（2026-11-27）
+
+`gnss-ps run-scene-v4-nav RINEX CONFIG` 专用于 shell `0x474e0002` 的 `v4-nav-loop`，与旧数字 `run-scene-v4` 分开。它在 PS 预填后建立 TX 会话，等待最终 IQ 被 DAC 消费后才 CLEAR；失败先撤销 TX ARM，再清源队列。专用 UIO overlay、状态位、构建与未验证边界见 [导航 TX 路径](e200-navigation-tx.md)。程序不初始化 AD9361，也不启用射频；主机/ARM 构建通过，板端尚未运行此入口。

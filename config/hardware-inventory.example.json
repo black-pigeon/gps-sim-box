@@ -10,7 +10,9 @@
     "reference_clock_hz_measured": null,
     "reference_clock_source": null,
     "tx_connector_verified": null,
-    "tx_route_evidence": null
+    "tx_route_evidence": null,
+    "tx_amp_enable_active_level": null,
+    "rf_switch_control_levels": null
   },
   "dut": {
     "model": "u-blox MAX-M8Q",

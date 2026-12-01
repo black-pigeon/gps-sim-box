@@ -1,0 +1,451 @@
+--- a/app/gnss/include/gnss_scene.h
++++ b/app/gnss/include/gnss_scene.h
+@@ -15,6 +15,7 @@
+     gnss_gps_time navigation_epoch;unsigned first_page;
+     gnss_lnav_options navigation;
+     gnss_atmosphere atmosphere; /* zero selects the vacuum reference */
++    unsigned continuous; /* duration_ms defines the initial scene/route, not a playback limit */
+ } gnss_scene_config;
+ typedef struct {
+     unsigned channels;uint64_t sample_count;
+--- a/app/gnss/scene_internal.h
++++ b/app/gnss/scene_internal.h
+@@ -1,6 +1,11 @@
+ #ifndef GNSS_SCENE_INTERNAL_H
+ #define GNSS_SCENE_INTERNAL_H
+ #include "gnss_scene.h"
++struct gnss_scene_extension {
++    gnss_page_bank pages;
++    gnss_lnav_stream cache[12][2];
++    uint32_t words[12][2][50];
++};
+ struct gnss_scene {
+     gnss_scene_config config;
+     gnss_scene_info info;
+@@ -8,6 +13,7 @@
+     gnss_scene_waypoint path[GNSS_SCENE_MAX_WAYPOINTS];
+     gnss_lnav_stream navigation[12];
+     uint32_t *words[12];
++    struct gnss_scene_extension *extension;
+ };
+ int gnss_scene_channel_at(const gnss_scene *scene,unsigned channel,uint64_t sample,
+     gnss_channel_epoch *out,gnss_error *error);
+--- a/app/gnss/scene.c
++++ b/app/gnss/scene.c
+@@ -18,7 +18,7 @@
+ }
+ void gnss_scene_free(gnss_scene *s)
+ {
+-    if(s) {for(unsigned k=0;k<12;++k) free(s->words[k]);free(s);}
++    if(s) {for(unsigned k=0;k<12;++k) free(s->words[k]);free(s->extension);free(s);}
+ }
+ static void receiver_at(const gnss_scene_config *cfg,const gnss_scene_waypoint *path,unsigned points,
+     double seconds,double rx[3],double velocity[3])
+@@ -79,7 +79,8 @@
+        || (cfg->navigation.page_policy==GNSS_LNAV_PAGES_EXPLICIT &&
+            (!gnss_time_valid(cfg->navigation_epoch) || fmod(cfg->navigation_epoch.tow,30) ||
+             cfg->first_page<1 || cfg->first_page>25))
+-       || !cfg->duration_ms || cfg->duration_ms>3600000 || cfg->sample_rate_hz<1000 || cfg->sample_rate_hz>100000000
++       || cfg->continuous>1 || !cfg->duration_ms || cfg->duration_ms>3600000
++       || cfg->sample_rate_hz<1000 || cfg->sample_rate_hz>100000000
+        || ((uint64_t)cfg->duration_ms*cfg->sample_rate_hz)%1000 || !cfg->allowed_prns
+        || cfg->max_channels<1 || cfg->max_channels>12 || !isfinite(cfg->elevation_mask_rad)
+        || cfg->elevation_mask_rad < -GNSS_PI/2 || cfg->elevation_mask_rad>GNSS_PI/2
+@@ -119,6 +120,12 @@
+     if(points) memcpy(s->path,path,points*sizeof(*path));
+     s->config=*cfg;s->info.sample_count=(uint64_t)cfg->duration_ms*cfg->sample_rate_hz/1000;
+     int rc=0;
++    if(cfg->continuous) {
++        s->extension=calloc(1,sizeof(*s->extension));
++        if(!s->extension) {rc=gnss_fail(error,GNSS_E_MEMORY,0,"Cannot allocate continuous scene navigation");goto fail;}
++        s->extension->pages=*pages;
++        s->info.sample_count=UINT64_MAX;
++    }
+     for(unsigned ch=0;ch<cfg->max_channels;++ch) {
+         candidate *best=NULL;
+         for(int k=0;k<32;++k) if(c[k].valid && c[k].el>=cfg->elevation_mask_rad
+@@ -163,6 +170,28 @@
+     if(!s || !out) return gnss_fail(error,GNSS_E_ARGUMENT,0,"Missing scene/info output");
+     *out=s->info;return gnss_fail(error,0,0,"");
+ }
++static int scene_lnav(const gnss_scene *s,unsigned ch,gnss_gps_time time,
++    gnss_lnav_sample *out,gnss_error *error)
++{
++    const gnss_lnav_stream *initial=&s->navigation[ch];
++    if(!s->extension || gnss_time_delta(time,initial->end_time)<0)
++        return gnss_lnav_lookup(initial,time,out,error);
++    gnss_gps_time start={time.week,floor(time.tow/30)*30};
++    uint64_t frame=(uint64_t)llround(gnss_time_delta(start,initial->start_time)/30);
++    unsigned slot=(unsigned)(frame%2);
++    struct gnss_scene_extension *extension=s->extension;
++    gnss_lnav_stream *cache=&extension->cache[ch][slot];
++    if(!cache->words || gnss_time_delta(cache->start_time,start)!=0) {
++        unsigned page=(unsigned)((initial->first_page-1+frame)%25)+1;
++        /* Word 10 terminates each subframe with D29/D30 zero. */
++        int rc=gnss_lnav_build_stream(&s->info.ephemerides[ch],&extension->pages,start,
++            &s->config.navigation,page,1,0,extension->words[ch][slot],50,cache,NULL,error);
++        if(rc) return rc;
++    }
++    int rc=gnss_lnav_lookup(cache,time,out,error);
++    if(!rc) {out->bit_index+=1500*frame;out->code_epoch+=30000*frame;}
++    return rc;
++}
+ int gnss_scene_channel_at(const gnss_scene *s,unsigned ch,uint64_t sample,gnss_channel_epoch *out,gnss_error *error)
+ {
+     if(sample>=s->info.sample_count) return gnss_fail(error,GNSS_E_STALE,0,"Sample outside scene horizon");
+@@ -172,7 +201,7 @@
+     gnss_channel_epoch ep={.svid=s->info.svid[ch]};
+     if((rc=gnss_gps_time_add(s->config.start,delta,&t,error))
+        || (rc=gnss_range_at_with_atmosphere(&s->info.ephemerides[ch],t,rx,velocity,&s->config.atmosphere,&ep.range,error))
+-       || (rc=gnss_lnav_lookup(&s->navigation[ch],ep.range.signal_time,&ep.phase,error))) return rc;
++       || (rc=scene_lnav(s,ch,ep.range.signal_time,&ep.phase,error))) return rc;
+     double phase=-ep.range.carrier_range_m*1575.42e6/299792458.;ep.carrier_phase_cycles=phase-floor(phase);
+     *out=ep;return 0;
+ }
+@@ -184,7 +213,7 @@
+     receiver_at(&s->config,s->path,s->points,delta,rx,velocity);
+     if((rc=gnss_gps_time_add(s->config.start,delta,&t,error))
+        || (rc=gnss_signal_time_at(&s->info.ephemerides[ch],t,rx,&s->config.atmosphere,&signal,error))) return rc;
+-    return gnss_lnav_lookup(&s->navigation[ch],signal,out,error);
++    return scene_lnav(s,ch,signal,out,error);
+ }
+ int gnss_scene_epoch_at(const gnss_scene *s,uint64_t sample,gnss_scene_epoch *out,gnss_error *error)
+ {
+--- a/app/gnss/ps_stream.c
++++ b/app/gnss/ps_stream.c
+@@ -77,7 +77,7 @@
+             if(rc) {observe(s,GNSS_PS_FRAME_RESULT,rc);return rc;}
+         }
+         observe(s,GNSS_PS_SUBMIT,0);
+-        rc=submit(context,s->bytes,s->cached_length,count==total-s->next,error);
++        rc=submit(context,s->bytes,s->cached_length,!s->scene->config.continuous && count==total-s->next,error);
+         observe(s,GNSS_PS_FRAME_RESULT,rc);
+         if(rc) return rc;
+         s->cached_length=0;s->next+=count;++s->frames;
+--- a/app/ps/static_scene.h
++++ b/app/ps/static_scene.h
+@@ -9,6 +9,8 @@
+ int gnss_e200_web_tx_scene_open(const char *rinex,double lat,double lon,double height,unsigned seconds,
+     gnss_scene **out,gnss_scene_config *settings,gnss_error *e);
+ typedef struct { double lat, lon, height_m; } gnss_e200_web_waypoint;
++int gnss_e200_web_tx_open_continuous(const char *rinex,const gnss_e200_web_waypoint *waypoints,unsigned count,
++    unsigned route_seconds,const gnss_gps_time *epoch,gnss_scene **out,gnss_scene_config *settings,gnss_error *e);
+ typedef enum {
+     GNSS_WEB_GPS_START_LEGACY=0,
+     GNSS_WEB_GPS_START_LNAV_LEAD12=1,
+--- a/app/ps/static_scene.c
++++ b/app/ps/static_scene.c
+@@ -179,7 +179,7 @@
+     if(!rc) {
+         gnss_scene_epoch checked;
+         rc=gnss_scene_epoch_at(scene,0,&checked,e);
+-        if(!rc) rc=gnss_scene_epoch_at(scene,info.sample_count-1,&checked,e);
++        if(!rc) rc=gnss_scene_epoch_at(scene,(uint64_t)cfg.duration_ms*cfg.sample_rate_hz/1000-1,&checked,e);
+     }
+     if(rc) {gnss_scene_free(scene);return rc;}
+     *out=scene;*settings=cfg;settings->max_channels=info.channels;
+@@ -210,7 +210,7 @@
+ }
+ 
+ static int web_scene_open(const char *rinex,double lat,double lon,double height,unsigned seconds,int tx,
+-    unsigned models,gnss_web_gps_start start,const gnss_gps_time *recent,const gnss_scene_waypoint *path,unsigned points,
++    unsigned models,gnss_web_gps_start start,const gnss_gps_time *recent,const gnss_scene_waypoint *path,unsigned points,unsigned continuous,
+     gnss_scene **out,gnss_scene_config *settings,gnss_error *e)
+ {
+     const double rad=3.14159265358979323846/180.0;
+@@ -228,7 +228,7 @@
+     default: return fail(e,GNSS_E_RANGE,0,"Invalid static GPS start profile","");
+     }
+     struct scenario s={.config={.sample_rate_hz=7680000,.navigation={.aodo=31},
+-        .start={2190,tow},.duration_ms=seconds*1000,.allowed_prns=UINT32_MAX,
++        .start={2190,tow},.duration_ms=seconds*1000,.allowed_prns=UINT32_MAX,.continuous=continuous,
+         .atmosphere={.models=models},
+         .max_channels=tx?8u:4u,.elevation_mask_rad=5*rad,.navigation_epoch={2190,518400},.first_page=1},
+         .validity={.start_time={2190,500000},.end_time={2191,100000}},
+@@ -259,7 +259,7 @@
+ int gnss_e200_web_scene_open(const char *rinex,double lat,double lon,double height,unsigned seconds,
+     gnss_scene **out,gnss_scene_config *settings,gnss_error *e)
+ {
+-    return web_scene_open(rinex,lat,lon,height,seconds,0,GNSS_PROPAGATION_VACUUM,GNSS_WEB_GPS_START_LEGACY,NULL,NULL,0,out,settings,e);
++    return web_scene_open(rinex,lat,lon,height,seconds,0,GNSS_PROPAGATION_VACUUM,GNSS_WEB_GPS_START_LEGACY,NULL,NULL,0,0,out,settings,e);
+ }
+ 
+ int gnss_e200_web_tx_scene_open(const char *rinex,double lat,double lon,double height,unsigned seconds,
+@@ -284,16 +284,18 @@
+ }
+ 
+ static int web_tx_open(const char *rinex,const gnss_e200_web_waypoint *waypoints,unsigned count,
+-    unsigned seconds,unsigned models,gnss_web_gps_start start,const gnss_gps_time *recent,
++    unsigned seconds,unsigned models,gnss_web_gps_start start,const gnss_gps_time *recent,unsigned continuous,
+     gnss_scene **out,gnss_scene_config *settings,gnss_error *e)
+ {
+     if(!waypoints || !count || count>GNSS_SCENE_MAX_WAYPOINTS || (count>1 && seconds<60) || seconds>E200_TX_MAX_SECONDS)
+         return fail(e,GNSS_E_RANGE,0,"Invalid route count or duration","");
+     if(start!=GNSS_WEB_GPS_START_LEGACY && count!=1)
+         return fail(e,GNSS_E_RANGE,0,"Invalid start profile for web TX scene","");
+-    if(count==1)
++    if(count==1) {
++        if(continuous) seconds=1; /* Validate startup coverage and extend LNAV as needed. */
+         return web_scene_open(rinex,waypoints[0].lat,waypoints[0].lon,waypoints[0].height_m,seconds,1,
+-            models,start,recent,NULL,0,out,settings,e);
++            models,start,recent,NULL,0,continuous,out,settings,e);
++    }
+     gnss_scene_waypoint path[GNSS_SCENE_MAX_WAYPOINTS];
+     double weights[GNSS_SCENE_MAX_WAYPOINTS]={0}, total=0;
+     for(unsigned i=0;i<count;++i) {
+@@ -309,18 +311,25 @@
+     path[0].time_s=45;
+     for(unsigned i=1;i<count;++i) path[i].time_s=path[i-1].time_s+(seconds-50)*weights[i]/total;
+     return web_scene_open(rinex,waypoints[0].lat,waypoints[0].lon,waypoints[0].height_m,seconds,1,
+-        models,start,recent,path,count,out,settings,e);
++        models,start,recent,path,count,continuous,out,settings,e);
+ }
+ 
+ int gnss_e200_web_tx_open_with_start(const char *rinex,const gnss_e200_web_waypoint *waypoints,unsigned count,
+     unsigned seconds,unsigned models,gnss_web_gps_start start,gnss_scene **out,gnss_scene_config *settings,gnss_error *e)
+ {
+-    return web_tx_open(rinex,waypoints,count,seconds,models,start,NULL,out,settings,e);
++    return web_tx_open(rinex,waypoints,count,seconds,models,start,NULL,0,out,settings,e);
+ }
+ 
+ int gnss_e200_web_tx_open_recent(const char *rinex,const gnss_e200_web_waypoint *waypoints,unsigned count,
+     unsigned seconds,gnss_gps_time epoch,gnss_scene **out,gnss_scene_config *settings,gnss_error *e)
+ {
+     return web_tx_open(rinex,waypoints,count,seconds,GNSS_PROPAGATION_NOMINAL,
+-        GNSS_WEB_GPS_START_LEGACY,&epoch,out,settings,e);
++        GNSS_WEB_GPS_START_LEGACY,&epoch,0,out,settings,e);
++}
++
++int gnss_e200_web_tx_open_continuous(const char *rinex,const gnss_e200_web_waypoint *waypoints,unsigned count,
++    unsigned route_seconds,const gnss_gps_time *epoch,gnss_scene **out,gnss_scene_config *settings,gnss_error *e)
++{
++    return web_tx_open(rinex,waypoints,count,route_seconds,GNSS_PROPAGATION_NOMINAL,
++        GNSS_WEB_GPS_START_LEGACY,epoch,1,out,settings,e);
+ }
+--- a/app/ps/e200_v3.c
++++ b/app/ps/e200_v3.c
+@@ -511,7 +511,7 @@
+     }
+     for(;;) {
+         int64_t now=monotonic_ms();
+-        if(stopped || now<0 || now-start>(int64_t)duration_ms+5000 ||
++        if(stopped || now<0 || (duration_ms && now-start>(int64_t)duration_ms+5000) ||
+             (control_poll ? control_poll(context) : gnss_e200_tx_cancelled(stop_fd))) {
+             rc=fail(e,GNSS_E_IO,"E200 run stopped or exceeded deadline");goto end;
+         }
+--- a/app/ps/CMakeLists.txt
++++ b/app/ps/CMakeLists.txt
+@@ -36,3 +36,7 @@
+ target_compile_options(e200-web-tx PRIVATE -Wall -Wextra -Werror)
+ add_executable(e200-web-tx-supervisor ${E200_WEB_SOURCE}/tx-supervisor.c)
+ target_compile_options(e200-web-tx-supervisor PRIVATE -Wall -Wextra -Werror)
++add_executable(e200-web-nav ${E200_WEB_SOURCE}/nav-cgi.c)
++target_link_libraries(e200-web-nav PRIVATE gnss-navigation)
++target_compile_definitions(e200-web-nav PRIVATE E200_WEB_HOST="${E200_WEB_HOST}")
++target_compile_options(e200-web-nav PRIVATE -Wall -Wextra -Werror)
+--- a/tools/e200/e200-lvds-check.c
++++ b/tools/e200/e200-lvds-check.c
+@@ -21,6 +21,7 @@
+ #include "e200_ab_profile.h"
+ #include "static_scene.h"
+ #include "tx-common.h"
++#include "tx-nav.h"
+ 
+ /* ADI AXI AD9361 DAC registers relative to the combined ADC aperture. */
+ #define ADC_VERSION       0x0000u
+@@ -466,8 +467,11 @@
+     gnss_error error = {0};
+     uint32_t capability=0;
+     struct stat cancel_pipe;
++    const char *mode=getenv("E200_WEB_CONTINUOUS");
++    bool continuous=mode && strcmp(mode,"1") == 0;
+     if (fstat(STDIN_FILENO, &cancel_pipe) || !S_ISFIFO(cancel_pipe.st_mode) ||
+-        !tx_uint(argv[2], E200_TX_MAX_SECONDS, &seconds) || seconds < (count > 1 ? 60u : 1u) ||
++        !tx_uint(argv[2], E200_TX_MAX_SECONDS, &seconds) ||
++        (count > 1 ? seconds < 60u : (continuous ? seconds != 0 : seconds == 0)) ||
+         !tx_uint(argv[3], E200_TX_ATTEN_LIMIT, &value) || value % TX_ATTEN_STEP_MDB ||
+         gnss_e200_tx_cancelled(STDIN_FILENO)) {
+         fputs("Invalid or cancelled resident web TX request\n", stderr);
+@@ -486,8 +490,26 @@
+     const char *shielded = getenv("E200_NAV_RF_SHIELDED");
+     if (!shielded || strcmp(shielded,"yes") != 0) return -1;
+     const char *rinex = "/usr/share/e200-gnss-data/brdc0010.22n";
+-    int rc = gnss_e200_web_tx_open_profile(rinex,path,count,seconds,GNSS_PROPAGATION_NOMINAL,
++    gnss_gps_time recent = {2447,63000};
++    const char *selection=getenv("E200_WEB_NAV");
++    bool use_recent=continuous && selection && strcmp(selection,"recent") == 0;
++    bool use_upload=continuous && selection && strcmp(selection,"uploaded") == 0;
++    int nav_fd=-1;
++    char uploaded[48];
++    if (use_recent) rinex = "/usr/share/e200-gnss-data/brdc3330.26n";
++    if (use_upload) {
++        nav_fd=tx_nav_open();
++        if (nav_fd<0) return -1;
++        snprintf(uploaded,sizeof(uploaded),"/proc/self/fd/%d",nav_fd);
++        if (!tx_nav_epoch(uploaded,&recent)) { close(nav_fd); return -1; }
++        rinex=uploaded;
++    }
++    int rc = continuous ? gnss_e200_web_tx_open_continuous(rinex,path,count,seconds,
++        use_recent || use_upload ? &recent : NULL,
++        &capture->scene,&capture->settings,&error) :
++        gnss_e200_web_tx_open_profile(rinex,path,count,seconds,GNSS_PROPAGATION_NOMINAL,
+         &capture->scene,&capture->settings,&error);
++    if (nav_fd>=0) close(nav_fd);
+     if (rc) {
+         fprintf(stderr,"Web A/B scene rejected: %s\n",error.message);
+         return -1;
+@@ -627,10 +649,14 @@
+     printf("RF bench armed: TX LO=%" PRIu64 " Hz locked; bandwidth=%" PRIu32
+            " Hz; TX1 bridge, TX2 ZERO; TX1 attenuation=%" PRIu32 " mdB; duration=%" PRIu32 " ms\n",
+            lo, bandwidth, tx1, capture->settings.duration_ms);
+-    int rc = capture->web ? gnss_e200_v4_web_tx_controlled(capture->scene, capture->settings.duration_ms,
++    int rc = capture->web ? gnss_e200_v4_web_tx_controlled(capture->scene,
++        capture->settings.continuous ? 0 : capture->settings.duration_ms,
+         capture->settings.max_channels, STDIN_FILENO, web_radio_control, phy, &error) :
+         gnss_e200_v4_nav_trace(capture->scene, capture->settings.duration_ms,
+             capture->settings.max_channels, capture->frames, &error);
++    if (capture->web && capture->settings.continuous && rc == GNSS_E_STALE &&
++        (strstr(error.message, "Ephemeris outside") || strstr(error.message, "Validity does not cover")))
++        puts("E200 WEB NAV_EXPIRED");
+     if (rc)
+         fprintf(stderr, "Navigation RF bench failed: %s\n", error.message);
+     return rc;
+--- a/firmware/board/e200/gnss-web/S60e200-gnss-web
++++ b/firmware/board/e200/gnss-web/S60e200-gnss-web
+@@ -56,6 +56,8 @@
+ 
+ start() {
+     echo "Starting E200 GNSS Web on $bind"
++    mkdir -p /run/e200-gnss-ephemeris && chown root:www-data /run/e200-gnss-ephemeris &&
++        chmod 0770 /run/e200-gnss-ephemeris || return 1
+     permit_digital || return 1
+     start_tx || return 1
+     start-stop-daemon -S -q -o -b -m -p "$pid" -x "$httpd" -c www-data -- \
+--- a/firmware/board/e200/gnss-web/index.html
++++ b/firmware/board/e200/gnss-web/index.html
+@@ -46,12 +46,13 @@
+       <label>经度（°）<input name="lon" type="number" min="-180" max="180" step="any" placeholder="-180 至 180" required></label>
+       <label>WGS‑84 椭球高（m）<input name="height_m" type="number" min="-500" max="100000" step="any" value="0" required></label>
+       <label>导出草稿时间（UTC）<input name="epoch" type="datetime-local" min="1980-01-06T00:00:00" max="9999-12-31T23:59:59" step="1" required></label>
+-      <label>时长（秒）<input name="duration_s" type="number" min="1" max="300" step="1" value="120" required></label>
++      <label>草稿时长（秒）<input name="duration_s" type="number" min="1" max="300" step="1" value="120" required></label>
+       <label>TX1 衰减（dB）<input name="attenuation_db" type="number" min="30" max="89.75" step="0.25" value="89.75" required></label>
+     </div>
+     <label for="tx-mode">发射模式</label>
+     <select id="tx-mode"><option value="static">静态点</option><option value="track">地图轨迹</option></select>
+     <div id="track-panel" hidden>
++      <label>轨迹用时（秒）<input id="track-duration" type="number" min="60" max="300" step="1" value="120"></label>
+       <p class="note">先在上方输入首点的大致经纬度，再点「定位到输入坐标」。放大地图后点击选点，或用上方输入框手动添加精确坐标。轨迹开始前在首点停留 45 秒，最后停留 5 秒。</p>
+       <div class="actions">
+         <button type="button" id="map-center">定位到输入坐标</button><button type="button" id="map-world">全图</button>
+@@ -76,7 +77,10 @@
+   </form>
+   <section id="tx-card" aria-labelledby="tx-title">
+     <h2 id="tx-title">板端发射</h2>
+-    <p class="note">GPS 广播星历：brdc0010.22n。固定从 2022-01-01 00:13:42 UTC 回放，草稿时间仅用于导出。61.44 MSPS / 36 MHz，最多 12 颗可用卫星等幅输出。</p>
++    <label for="tx-nav">广播星历</label>
++    <select id="tx-nav"><option value="legacy">brdc0010.22n · 2022-01-01 00:13:42 UTC</option><option value="recent">brdc3330.26n · 2026-11-29 17:29:42 UTC</option></select>
++    <label id="nav-drop">拖入或选择 GPS RINEX 星历<input id="nav-upload" type="file"></label>
++    <p id="nav-report" aria-live="polite"></p>
+     <div class="actions"><button type="button" id="tx-start" disabled>开始发送</button><button type="button" id="tx-atten" disabled>应用 TX1 衰减</button><button type="button" id="tx-stop" disabled>停止发送</button></div>
+     <p id="tx-report" aria-live="polite">正在读取板端状态…</p>
+   </section>
+@@ -227,6 +231,6 @@
+ });
+ checkCapability();
+ </script>
+-<script src="/tx-live.js" defer></script>
++<script src="/tx-session.js" defer></script>
+ </body>
+ </html>
+--- a/firmware/board/e200/gnss-web/tx.js
++++ b/firmware/board/e200/gnss-web/tx.js
+@@ -13,6 +13,7 @@
+     below_link_floor: '设置低于当前链路允许的最小衰减。', attenuation_busy: '当前无法调整衰减，等待上一笔回读或进入发送状态。', busy: '已有一次发送在运行。', no_matching_run: '当前运行已变化，请查看板端状态。'};
+   const reason = {deadline: '板端超时', preflight: '未通过板端检查（时钟、设备占用或场景参数）',
+     evidence: '运行回执不完整或顺序错误', runner_failed: '板端执行失败',
++    nav_expired: '当前星历无法覆盖后续模拟时间',
+     user_stop: '手动停止', cleanup: '停机未确认'};
+   function inputPoint() {
+     return ['lat', 'lon', 'height_m'].every((key) => inputs[key].reportValidity()) ?
+@@ -85,7 +86,9 @@
+     const lines = [error, r ? labels[r.state] || '板端状态未知。' : '正在读取板端状态…'];
+     if (r && 'link_enabled' in r) lines.push(r.link_enabled ? `链路最小 TX1 衰减：${r.min_attenuation_mdb / 1000} dB` : '链路尚未启用，不能发射。');
+     if (r?.run_id) {
+-      lines.push(`运行编号：${r.run_id} · ${r.mode === 'track' ? `轨迹 ${r.points} 点` : '静态点'} · ${r.duration_s} 秒`,
++      const span = r.continuous ? '持续运行' : `${r.duration_s} 秒`;
++      lines.push(`运行编号：${r.run_id} · ${r.mode === 'track' ? `轨迹 ${r.points} 点` : '静态点'} · ${span}`,
++        `广播星历：${r.nav === 'uploaded' ? '上传档' : r.nav === 'recent' ? 'brdc3330.26n' : 'brdc0010.22n'}`,
+         `${r.lat}°, ${r.lon}°${r.mode === 'track' ? ` → ${r.end_lat}°, ${r.end_lon}°` : ` · 椭球高 ${r.height_m} m`}`,
+         `TX1 衰减：设置 ${r.attenuation_mdb / 1000} dB，寄存器回读 ${r.attenuation_readback_mdb == null ? '—' : `${r.attenuation_readback_mdb / 1000} dB`}`,
+         `FPGA 启动：${r.armed ? '已确认' : '未确认'} · DAC 排空：${r.drained ? '已确认' : '未确认'} · 停机清理：${({confirmed: '已确认', unconfirmed: '未确认', not_started: '未执行', pending: '等待'})[r.cleanup] || '未知'}`);
+@@ -125,18 +128,20 @@
+     finally { working = false; render(); await refresh(); }
+   }
+   $('tx-start').onclick = () => {
+-    const duration = inputs.duration_s, attenuation = inputs.attenuation_db;
+-    if (!duration.reportValidity() || !attenuation.reportValidity()) return;
+-    const time = duration.valueAsNumber, mdb = Math.round(1000 * attenuation.valueAsNumber);
++    const attenuation = inputs.attenuation_db, nav = $('tx-nav').value;
++    if (!attenuation.reportValidity()) return;
++    const mdb = Math.round(1000 * attenuation.valueAsNumber);
+     if (snapshot?.link_enabled && mdb < snapshot.min_attenuation_mdb) { error = labels.below_link_floor; render(); return; }
+     if ($('tx-mode').value === 'track') {
+-      if (route.length < 2 || time < 60) {
+-        error = '轨迹需要至少两个点，时长至少 60 秒。'; render(); return;
++      const duration = $('track-duration');
++      if (!duration.reportValidity()) return;
++      if (route.length < 2) {
++        error = '轨迹需要至少两个点。'; render(); return;
+       }
+-      send(['track', time, mdb, ...route.flat()].join(','));
++      send(['track-cont', duration.valueAsNumber, mdb, ...route.flat(), nav].join(','));
+     } else {
+       const point = inputPoint();
+-      if (point) send(['start', ...point, time, mdb].join(','));
++      if (point) send(['start-cont', ...point, mdb, nav].join(','));
+     }
+   };
+   $('tx-atten').onclick = () => {
+@@ -147,6 +152,41 @@
+     send(`atten,${snapshot.run_id},${mdb}`);
+   };
+   $('tx-stop').onclick = () => { if (snapshot?.run_id) send(`stop,${snapshot.run_id}`); };
++  const navUpload = $('nav-upload'), navReport = $('nav-report'), navSelect = $('tx-nav');
++  let uploading = false;
++  function showUploaded(data, select) {
++    let option = navSelect.querySelector('[value="uploaded"]');
++    if (!option) {
++      option = document.createElement('option');
++      option.value = 'uploaded';
++      navSelect.append(option);
++    }
++    option.textContent = `上传档 · GPS 周 ${data.gps_week} / ${data.gps_tow} 秒`;
++    if (select) navSelect.value = option.value;
++  }
++  async function upload(file) {
++    if (!file || uploading) return;
++    if (!file.size || file.size > 1048576) { navReport.textContent = '文件须小于等于 1 MiB。'; return; }
++    uploading = navUpload.disabled = true;
++    navReport.textContent = '校验中…';
++    try {
++      const response = await fetch('/cgi-bin/nav', {method: 'POST', cache: 'no-store',
++        headers: {'Content-Type': 'application/vnd.e200.rinex'}, body: file});
++      const data = await response.json();
++      if (!response.ok || data.state !== 'ready') {
++        navReport.textContent = '上传未生效。请检查 GPS RINEX 2.x 导航文件。'; return;
++      }
++      showUploaded(data, true);
++      navReport.textContent = '校验通过，下次启动可用。';
++    } catch { navReport.textContent = '未收到上传回执，请刷新查看。'; }
++    finally { uploading = navUpload.disabled = false; navUpload.value = ''; }
++  }
++  navUpload.onchange = () => upload(navUpload.files[0]);
++  $('nav-drop').ondragover = (event) => event.preventDefault();
++  $('nav-drop').ondrop = (event) => { event.preventDefault(); upload(event.dataTransfer.files[0]); };
++  fetch('/cgi-bin/nav', {cache: 'no-store'}).then((r) => r.json()).then((data) => {
++    if (!uploading && data.state === 'ready') showUploaded(data, false);
++  }).catch(() => {});
+   async function poll() { await refresh(); setTimeout(poll, 1000); }
+   poll();
+ })();

@@ -39,7 +39,12 @@ int main(int argc,char **argv)
     gnss_satellite_state before=s;
     assert(gnss_satellite_state_at(&circle,(gnss_gps_time){2191,100},&s,&err)==GNSS_E_STALE);
     assert(!memcmp(&s,&before,sizeof(s)));
+    gnss_range_result previous_range=r;
+    assert(gnss_range_at(&circle,(gnss_gps_time){2191,100},rx,vel,&r,&err)==GNSS_E_STALE);
+    assert(!memcmp(&r,&previous_range,sizeof(r)));
     circle.ecc=NAN;assert(gnss_satellite_state_at(&circle,(gnss_gps_time){2190,100},&s,&err));
+    assert(gnss_range_at(&circle,(gnss_gps_time){2190,100},rx,vel,&r,&err));
+    assert(!memcmp(&r,&previous_range,sizeof(r)));
     char path[1024];snprintf(path,sizeof(path),"%s/rinex-test-XXXXXX",argv[2]);int fd=mkstemp(path);assert(fd>=0);close(fd);
     invalid_file(path,"");invalid_file(path,"     3              NAVIGATION DATA                         RINEX VERSION / TYPE\n");
     invalid_file(path,"     2              NAVIGATION DATA                         RINEX VERSION / TYPE\n                                                            END OF HEADER\n");

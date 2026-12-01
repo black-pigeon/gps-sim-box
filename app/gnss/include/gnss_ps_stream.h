@@ -21,6 +21,13 @@ typedef struct {
 typedef int (*gnss_ps_submit_fn)(void *context,const uint8_t *bytes,size_t length,
     int final,gnss_error *error);
 
+/* Optional stage boundaries for diagnostics. The observer may not reenter
+ * the stream. Status is meaningful only for FRAME_RESULT (0 = accepted).
+ * A retry of cached bytes starts at SUBMIT; it does not generate or encode. */
+typedef enum { GNSS_PS_GENERATE,GNSS_PS_ENCODE,GNSS_PS_SUBMIT,GNSS_PS_FRAME_RESULT } gnss_ps_stage;
+typedef void (*gnss_ps_observer_fn)(void *context,gnss_ps_stage stage,int status);
+void gnss_ps_stream_set_observer(gnss_ps_stream *stream,gnss_ps_observer_fn observer,void *context);
+
 /* The scene must outlive the stream; configuration is copied. A frame is
  * 1..floor(Fs/10) samples; watermarks satisfy low < high <= GNSS_QUEUE_DEPTH. */
 int gnss_ps_stream_open(const gnss_scene *scene,const gnss_ps_stream_config *config,

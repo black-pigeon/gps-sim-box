@@ -33,5 +33,8 @@
 __pycache__/
 *.pyc
 .Xil/
+/xelab.log
+/xelab.pb
+/docs/e200-gps-6144-handoff-2026-11-28.md
 *.asv
 matlab_crash_dump.*

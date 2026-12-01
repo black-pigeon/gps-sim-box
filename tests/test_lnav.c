@@ -77,6 +77,28 @@ int main(void)
     assert(!gnss_lnav_lookup(&s,(gnss_gps_time){2191,nextafter(60.,-INFINITY)},&sample,&err)
         && sample.bit_index==4499 && sample.code_epoch==89999);
     assert(gnss_lnav_lookup(&s,s.end_time,&sample,&err)==GNSS_E_STALE);
+    /* Give the pages distinct legal SV IDs: default dummy almanacs would all decode as 0. */
+    for(unsigned p=1;p<=24;++p) {
+        uint32_t *payload=bank.page[1][p-1].payload;
+        memset(payload,0,8*sizeof(*payload));
+        payload[0]=(1u<<22)|(p<<16);
+    }
+    const gnss_gps_time last_frame={2190,604770},new_week={2191,0};
+    assert(!gnss_lnav_build_stream(&e,&bank,last_frame,&o,10,3,0,words,1300,&s,NULL,&err));
+    assert(!gnss_lnav_decode_word(words[92],words[91]&3,&data,&next,&err) && (data>>16&63)==11);
+    o.page_policy=GNSS_LNAV_PAGES_WEEK_ALIGNED;
+    assert(!gnss_lnav_build_stream(&e,&bank,last_frame,&o,1,3,0,words,1300,&s,NULL,&err));
+    assert(s.first_page==10);
+    const unsigned page_ids[]={10,1,2};
+    for(unsigned f=0;f<3;++f) {
+        const unsigned idx=50*f+42;
+        assert(!gnss_lnav_decode_word(words[idx],words[idx-1]&3,&data,&next,&err));
+        assert((data>>16&63)==page_ids[f]);
+    }
+    assert(!gnss_lnav_build_stream(&e,&bank,new_week,&o,25,2,0,b,700,&sb,NULL,&err));
+    assert(sb.first_page==1 && !memcmp(words+50,b,100*sizeof(*b)));
+    o.page_policy=255;
+    assert(gnss_lnav_build_stream(&e,&bank,new_week,&o,1,1,0,b,700,&sb,NULL,&err)==GNSS_E_ARGUMENT);
     puts("PS LNAV parity, quantization, pages, stream and lookup passed");
     return 0;
 }

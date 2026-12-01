@@ -1,0 +1,30 @@
+/dts-v1/;
+/plugin/;
+
+/* Apply to the legacy Web12 boot DTB, for shell 0x474e010c only. */
+/ {
+    fragment@0 {
+        target-path = "/amba_pl/gpio@43c10000";
+        __overlay__ { status = "disabled"; };
+    };
+    fragment@1 {
+        target-path = "/amba_pl/gpio@43c20000";
+        __overlay__ { status = "disabled"; };
+    };
+    fragment@2 {
+        target-path = "/amba_pl/gpio@43c30000";
+        __overlay__ { status = "disabled"; };
+    };
+    fragment@3 {
+        target-path = "/amba_pl";
+        __overlay__ {
+            #address-cells = <1>;
+            #size-cells = <1>;
+            gnss-regs@43c10000 {
+                compatible = "gnss-mailbox-uio";
+                reg = <0x43c10000 0x10000>;
+                linux,uio-name = "e200-gnss-regs";
+            };
+        };
+    };
+};

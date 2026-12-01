@@ -3,7 +3,9 @@
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
+#include "e200_v3.h"
 #include "gnss_ps_stream.h"
+#include "static_scene.h"
 
 #define VERIFY_RATE 7680000u
 #define VERIFY_DURATION_MS 1800000u
@@ -58,7 +60,7 @@ static int submit(void *opaque,const uint8_t *bytes,size_t size,int final,gnss_e
     return 0;
 }
 
-static int open_history(const char *path,uint32_t duration,gnss_scene **scene,gnss_error *e)
+static int open_history(const char *path,uint32_t duration,unsigned channels,gnss_scene **scene,gnss_error *e)
 {
     gnss_rinex_table table={0};
     int rc=gnss_rinex_read(path,&table,e);
@@ -71,7 +73,7 @@ static int open_history(const char *path,uint32_t duration,gnss_scene **scene,gn
     rc=gnss_nav_build_pages(&alm,&utc,&valid,&bank,NULL,NULL,e);
     if(!rc) rc=gnss_nav_complete_simulation_pages(&bank,"GPS SIM TEST",e);
     gnss_scene_config cfg={.start={2190,518400},.duration_ms=duration,.sample_rate_hz=VERIFY_RATE,
-        .receiver_m={6378137,0,0},.allowed_prns=UINT32_MAX,.max_channels=8,
+        .receiver_m={6378137,0,0},.allowed_prns=UINT32_MAX,.max_channels=channels,
         .elevation_mask_rad=0.08726646259971647,.navigation_epoch={2190,518400},
         .first_page=1,.navigation={.aodo=31}};
     if(!rc) rc=gnss_scene_open(&table,&bank,&cfg,scene,e);
@@ -82,7 +84,7 @@ static int open_history(const char *path,uint32_t duration,gnss_scene **scene,gn
 static int verify(const char *path,uint32_t duration)
 {
     gnss_error e={0};gnss_scene *scene=NULL;gnss_ps_stream *stream=NULL;
-    int rc=open_history(path,duration,&scene,&e);
+    int rc=open_history(path,duration,8,&scene,&e);
     if(rc) goto done;
     gnss_scene_info info;
     rc=gnss_scene_get_info(scene,&info,&e);
@@ -148,13 +150,110 @@ static int parse_duration(const char *text,uint32_t *out)
     *out=n;return 1;
 }
 
+static int static_scene(const char *rinex,const char *config,int execute,const char *trace_path,const char *iq_path)
+{
+    gnss_error error={0};
+    gnss_scene *scene=NULL;
+    gnss_scene_config settings;
+    int rc=gnss_e200_static_scene_open(rinex,config,&scene,&settings,&error);
+    gnss_scene_info info;
+    if(!rc) rc=gnss_scene_get_info(scene,&info,&error);
+    if(!rc && iq_path && settings.duration_ms!=1) {
+        error=(gnss_error){.message="Navigation capture requires duration_ms=1"};
+        rc=GNSS_E_ARGUMENT;
+    }
+    if(!rc) {
+        printf("GPS v4 scene: channels=%u samples=%" PRIu64 " prns=",info.channels,info.sample_count);
+        for(unsigned i=0;i<info.channels;++i) printf("%s%" PRId32,i?",":"",info.svid[i]);
+        putchar('\n');
+        if(trace_path) {
+            FILE *trace=fopen(trace_path,"wbx");
+            if(!trace) {
+                error=(gnss_error){.message="Cannot create GPS1 trace (the file must not exist)"};
+                rc=GNSS_E_IO;
+            } else {
+                if(iq_path) {
+                    FILE *capture=fopen(iq_path,"wbx");
+                    if(!capture) {
+                        error=(gnss_error){.message="Cannot create DAC IQ trace (the file must not exist)"};
+                        rc=GNSS_E_IO;
+                    } else {
+                        rc=gnss_e200_v4_nav_capture(scene,settings.duration_ms,settings.max_channels,trace,capture,&error);
+                        if(fclose(capture) && !rc) {
+                            error=(gnss_error){.message="Cannot close DAC IQ trace"};
+                            rc=GNSS_E_IO;
+                        }
+                    }
+                } else rc=execute==2
+                    ? gnss_e200_v4_nav_trace(scene,settings.duration_ms,settings.max_channels,trace,&error)
+                    : gnss_e200_v4_trace(scene,settings.duration_ms,settings.max_channels,trace,&error);
+                if(fclose(trace) && !rc) {
+                    error=(gnss_error){.message="Cannot close GPS1 trace"};
+                    rc=GNSS_E_IO;
+                }
+            }
+        } else if(execute==2) rc=gnss_e200_v4_nav_run(scene,settings.duration_ms,settings.max_channels,&error);
+        else if(execute) rc=gnss_e200_v4_diagnose(scene,settings.duration_ms,settings.max_channels,0,0,&error);
+    }
+    if(rc) fprintf(stderr,"gnss-ps: %s (code=%d, line=%zu)\n",error.message,rc,error.line);
+    gnss_scene_free(scene);
+    return rc?1:0;
+}
+
 int main(int argc,char **argv)
 {
-    const char *usage="Usage: gnss-ps verify RINEX [duration_ms (1..1800000)]\n";
+    const char *usage="Usage: gnss-ps {verify|run-v3} RINEX [duration_ms (1..1800000)]\n"
+        "       gnss-ps {run-v4|run-v4-diag|run-v4-starve|run-v4-crc} RINEX duration_ms channels (1..8)\n"
+        "       gnss-ps {status-v4|check-nav-profile}\n"
+        "       gnss-ps {validate-scene-v4|run-scene-v4} RINEX CONFIG\n"
+        "       gnss-ps run-scene-v4-nav RINEX CONFIG\n"
+        "       gnss-ps run-scene-v4-trace RINEX CONFIG TRACE.gps1\n"
+        "       gnss-ps run-scene-v4-nav-trace RINEX CONFIG TRACE.gps1\n"
+        "       gnss-ps run-scene-v4-nav-capture RINEX CONFIG FRAMES.gps1 IQ.trace\n";
     if(argc==2 && !strcmp(argv[1],"--help")) {fputs(usage,stdout);return 0;}
-    uint32_t duration=VERIFY_DURATION_MS;
-    if(argc<3 || argc>4 || strcmp(argv[1],"verify") || (argc==4 && !parse_duration(argv[3],&duration))) {
+    if(argc==2 && !strcmp(argv[1],"check-nav-profile")) {
+        gnss_error error={0};
+        int rc=gnss_e200_v4_nav_profile(&error);
+        if(rc) fprintf(stderr,"gnss-ps: %s\n",error.message);
+        else puts("Navigation shell verified: 0x474e0002");
+        return rc?1:0;
+    }
+    if(argc==6 && !strcmp(argv[1],"run-scene-v4-nav-capture"))
+        return static_scene(argv[2],argv[3],2,argv[4],argv[5]);
+    if(argc==4 && !strcmp(argv[1],"run-scene-v4-nav"))
+        return static_scene(argv[2],argv[3],2,NULL,NULL);
+    if(argc==4 && (!strcmp(argv[1],"validate-scene-v4") || !strcmp(argv[1],"run-scene-v4")))
+        return static_scene(argv[2],argv[3],!strcmp(argv[1],"run-scene-v4"),NULL,NULL);
+    if(argc==5 && !strcmp(argv[1],"run-scene-v4-nav-trace"))
+        return static_scene(argv[2],argv[3],2,argv[4],NULL);
+    if(argc==5 && !strcmp(argv[1],"run-scene-v4-trace"))
+        return static_scene(argv[2],argv[3],1,argv[4],NULL);
+    if(argc==2 && !strcmp(argv[1],"status-v4")) {
+        gnss_error error={0};
+        int rc=gnss_e200_v4_status(&error);
+        if(rc) fprintf(stderr,"gnss-ps: %s\n",error.message);
+        return rc?1:0;
+    }
+    int crc_probe=argc>1 && !strcmp(argv[1],"run-v4-crc");
+    int starve=argc>1 && !strcmp(argv[1],"run-v4-starve");
+    int diag=starve || crc_probe || (argc>1 && !strcmp(argv[1],"run-v4-diag"));
+    int v4=diag || (argc>1 && !strcmp(argv[1],"run-v4"));
+    uint32_t duration=VERIFY_DURATION_MS,channels=1;
+    if(v4 ? (argc!=5 || !parse_duration(argv[3],&duration) ||
+              !parse_duration(argv[4],&channels) || channels>8 || (starve && duration<=600)) :
+            (argc<3 || argc>4 || (strcmp(argv[1],"verify") && strcmp(argv[1],"run-v3")) ||
+              (argc==4 && !parse_duration(argv[3],&duration)))) {
         fputs(usage,stderr);return 2;
     }
-    return verify(argv[2],duration);
+    if(!strcmp(argv[1],"verify")) return verify(argv[2],duration);
+    gnss_error e={0};gnss_scene *scene=NULL;
+    int rc=open_history(argv[2],duration,channels,&scene,&e);
+    if(!rc) {
+        if(diag) rc=gnss_e200_v4_diagnose(scene,duration,channels,starve,crc_probe,&e);
+        else if(v4) rc=gnss_e200_v4_run(scene,duration,channels,&e);
+        else rc=gnss_e200_v3_run(scene,duration,&e);
+    }
+    gnss_scene_free(scene);
+    if(rc) fprintf(stderr,"gnss-ps: %s (code=%d, line=%zu)\n",e.message,rc,e.line);
+    return rc?1:0;
 }

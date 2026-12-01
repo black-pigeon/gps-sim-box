@@ -4,8 +4,9 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-/* Flags are explicit; aodo is a 5-bit broadcast index, not seconds. */
-typedef struct { uint8_t fit_flag,aodo,alert,anti_spoof,integrity; } gnss_lnav_options;
+/* aodo is a 5-bit broadcast index, not seconds. page_policy controls SF4/SF5. */
+enum { GNSS_LNAV_PAGES_EXPLICIT=0, GNSS_LNAV_PAGES_WEEK_ALIGNED=1 };
+typedef struct { uint8_t fit_flag,aodo,alert,anti_spoof,integrity,page_policy; } gnss_lnav_options;
 typedef struct {
     gnss_gps_time start_time,end_time;
     const uint32_t *words; /* caller-owned flat [frame][5 subframes][10 words] */
@@ -31,8 +32,10 @@ int gnss_lnav_decode_word(uint32_t word,unsigned previous,
  * Message is an ICD byte string (degree sign is single byte 0xF8, not UTF-8). */
 int gnss_nav_complete_simulation_pages(gnss_page_bank *bank,const char *message,gnss_error *error);
 /* 1..240 complete frames at a normalized 30-second boundary. A complete bank
- * is required. Capacity is in uint32 words (50 per frame). Explicit page phase
- * continues across weeks; transmitted HOW and week track the actual time. */
+ * is required. Capacity is in uint32 words (50 per frame). Explicit phase
+ * uses first_page and continues across weeks. Week-aligned phase derives each
+ * page from the frame's time of week and ignores first_page. The stream reports
+ * the effective first page. Transmitted HOW and week track the actual time. */
 int gnss_lnav_build_stream(const gnss_ephemeris *e,const gnss_page_bank *bank,
     gnss_gps_time start,const gnss_lnav_options *options,unsigned first_page,unsigned frames,
     unsigned previous,uint32_t *words,size_t capacity,gnss_lnav_stream *out,

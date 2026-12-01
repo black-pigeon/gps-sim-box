@@ -59,13 +59,20 @@ static gnss_gps_time add_seconds(gnss_gps_time t,double seconds)
     double tow=t.tow+seconds,whole=floor(tow/604800.);
     t.week+=(int32_t)whole;t.tow=tow-whole*604800.;return t;
 }
+static unsigned page_at(gnss_gps_time time,unsigned first_page,unsigned index,unsigned policy)
+{
+    if(policy==GNSS_LNAV_PAGES_WEEK_ALIGNED) return ((unsigned)time.tow/30)%25+1;
+    return (first_page-1+index)%25+1;
+}
 int gnss_lnav_build_stream(const gnss_ephemeris *e,const gnss_page_bank *bank,
     gnss_gps_time start,const gnss_lnav_options *o,unsigned first_page,unsigned frames,
     unsigned previous,uint32_t *words,size_t capacity,gnss_lnav_stream *out,
     gnss_ephemeris *back,gnss_error *error)
 {
     if(!e || !bank || !o || !words || !out || !gnss_time_valid(start) || fmod(start.tow,30)
-       || first_page<1 || first_page>25 || frames<1 || frames>240 || previous>3
+       || o->page_policy>GNSS_LNAV_PAGES_WEEK_ALIGNED
+       || (o->page_policy==GNSS_LNAV_PAGES_EXPLICIT && (first_page<1 || first_page>25))
+       || frames<1 || frames>240 || previous>3
        || o->fit_flag>1 || o->aodo>31 || o->alert>1 || o->anti_spoof>1 || o->integrity>1)
         return gnss_fail(error,GNSS_E_ARGUMENT,0,"Invalid LNAV stream input");
     size_t count=50*frames;
@@ -83,7 +90,8 @@ int gnss_lnav_build_stream(const gnss_ephemeris *e,const gnss_page_bank *bank,
     uint32_t source[3][10];gnss_multi_ephemeris(&q,source);
     unsigned state=previous;
     for(unsigned f=0;f<frames;++f) {
-        gnss_gps_time t=add_seconds(start,30*f);unsigned page=(first_page-1+f)%25+1;
+        gnss_gps_time t=add_seconds(start,30*f);
+        unsigned page=page_at(t,first_page,f,o->page_policy);
         for(unsigned sf=1;sf<=5;++sf) {
             uint32_t data[10]={0};
             if(sf<=3) memcpy(data,source[sf-1],sizeof(data));
@@ -102,7 +110,8 @@ int gnss_lnav_build_stream(const gnss_ephemeris *e,const gnss_page_bank *bank,
         }
     }
     gnss_lnav_stream result={.start_time=start,.end_time=end,.words=words,.word_count=count,
-        .frames=frames,.first_page=first_page,.previous=(uint8_t)previous,.next=(uint8_t)state};
+        .frames=frames,.first_page=page_at(start,first_page,0,o->page_policy),
+        .previous=(uint8_t)previous,.next=(uint8_t)state};
     memcpy(words,temp,count*sizeof(*words));free(temp);*out=result;if(back) *back=q;
     return gnss_fail(error,0,0,"");
 }

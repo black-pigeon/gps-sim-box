@@ -9,6 +9,12 @@ option(GNSS_RADIO "Build the imported E200 AD9361 control library" ON)
 add_subdirectory(app/gnss)
 add_subdirectory(app/ps)
 
+if(NOT CMAKE_CROSSCOMPILING)
+    add_executable(gnss-iq-reference tools/e200/render-iq-wire.c)
+    target_link_libraries(gnss-iq-reference PRIVATE gnss-navigation)
+    target_compile_options(gnss-iq-reference PRIVATE -Wall -Wextra -Werror)
+endif()
+
 if(GNSS_RADIO)
     add_subdirectory(app)
 endif()
@@ -41,6 +47,10 @@ if(GNSS_TESTS AND NOT CMAKE_CROSSCOMPILING)
         target_link_libraries(test-radio-profile PRIVATE gnss-ad9361)
         target_compile_options(test-radio-profile PRIVATE -Wall -Wextra -Werror -UNDEBUG)
         add_test(NAME e200-radio-profile COMMAND test-radio-profile)
+        add_test(NAME e200-nav-radio-preflight COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/tests/e200_nav_radio_cli.py $<TARGET_FILE:e200-lvds-check>
+            ${CMAKE_SOURCE_DIR}/reference/gps-sdr-sim/brdc0010.22n
+            ${CMAKE_SOURCE_DIR}/scenarios/gps-v4-static.conf)
     endif()
     add_executable(test-numeric tests/test_numeric.c)
     target_link_libraries(test-numeric PRIVATE gnss-navigation)
@@ -63,10 +73,36 @@ if(GNSS_TESTS AND NOT CMAKE_CROSSCOMPILING)
     add_test(NAME gnss-scene-wire COMMAND test-scene-wire
         ${CMAKE_SOURCE_DIR}/reference/gps-sdr-sim/brdc0010.22n)
     add_executable(test-ps-stream tests/test_ps_stream.c)
+    add_executable(test-e200-trace-protocol tests/test_e200_trace_protocol.c)
+    target_link_libraries(test-e200-trace-protocol PRIVATE gnss-e200-trace-protocol)
+    target_compile_options(test-e200-trace-protocol PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+    add_test(NAME e200-trace-protocol COMMAND test-e200-trace-protocol)
+    add_executable(test-e200-nav-protocol tests/test_e200_nav_protocol.c)
+    target_link_libraries(test-e200-nav-protocol PRIVATE gnss-e200-nav-protocol)
+    target_compile_options(test-e200-nav-protocol PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+    add_test(NAME e200-nav-protocol COMMAND test-e200-nav-protocol)
+    add_executable(test-e200-v3-protocol tests/test_e200_v3_protocol.c)
+    target_link_libraries(test-e200-v3-protocol PRIVATE gnss-e200-v3-protocol)
+    target_compile_options(test-e200-v3-protocol PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+    add_test(NAME e200-v3-protocol COMMAND test-e200-v3-protocol)
     target_link_libraries(test-ps-stream PRIVATE gnss-navigation)
     target_compile_options(test-ps-stream PRIVATE -Wall -Wextra -Werror -UNDEBUG)
     add_test(NAME gnss-ps-stream COMMAND test-ps-stream
         ${CMAKE_SOURCE_DIR}/reference/gps-sdr-sim/brdc0010.22n)
+    add_executable(test-e200-stats tests/test_e200_stats.c)
+    target_link_libraries(test-e200-stats PRIVATE gnss-e200-stats)
+    target_compile_options(test-e200-stats PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+    add_test(NAME e200-stats COMMAND test-e200-stats)
+    add_executable(test-e200-web-scene tests/test_e200_web_scene.c)
+    target_link_libraries(test-e200-web-scene PRIVATE gnss-e200-runtime)
+    target_compile_options(test-e200-web-scene PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+    add_test(NAME e200-web-scene COMMAND test-e200-web-scene
+        ${CMAKE_SOURCE_DIR}/reference/gps-sdr-sim/brdc0010.22n)
+    add_test(NAME e200-static-scene COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/e200_scene_cli.py
+        $<TARGET_FILE:gnss-ps> ${CMAKE_SOURCE_DIR}/reference/gps-sdr-sim/brdc0010.22n
+        ${CMAKE_SOURCE_DIR}/scenarios/gps-v4-static.conf)
+    add_test(NAME e200-tagged-iq COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_SOURCE_DIR}/tests/e200_iq_capture.py ${CMAKE_SOURCE_DIR}/tools/e200/check-v4-iq.py)
     add_test(NAME gnss-ps-verify COMMAND gnss-ps verify
         ${CMAKE_SOURCE_DIR}/reference/gps-sdr-sim/brdc0010.22n 1005)
 endif()

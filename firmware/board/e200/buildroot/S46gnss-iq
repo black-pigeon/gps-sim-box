@@ -1,0 +1,8 @@
+#!/bin/sh
+# Present only in the separately packaged v4-dma diagnostic image.
+case "${1:-}" in
+    start) /sbin/insmod /usr/lib/gnss_iq.ko ;;
+    stop) /sbin/rmmod gnss_iq ;;
+    restart) "$0" stop && "$0" start ;;
+    *) exit 1 ;;
+esac

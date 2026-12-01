@@ -12,7 +12,7 @@ make arm             # ARM 控制库及导航库交叉编译
 make matlab          # 独立参考向量 + MATLAB 全部当前 GPS 基础测试
 ```
 
-当前 `make arm` 生成 `build/arm/app/libgnss-ad9361.a` 和 `build/arm/app/gnss/libgnss-navigation.a`。两者为静态库，尚无可下载固件；没有 `make firmware`/`make fpga` 的实现，不能把原 FPV XSA 或 bitstream 当成 GNSS 硬件输入。ARM只交叉编译，尚未执行板端程序或测量耗时。
+当前 `make arm` 生成 `build/arm/app/libgnss-ad9361.a` 和 `build/arm/app/gnss/libgnss-navigation.a`。两者为静态库。ARM 交叉编译不代表已在板端执行或测量耗时。E200 当前默认静态地址为 `192.168.3.122/24`，带 SSH 的已验收 v4 台架镜像使用 `make -C firmware sd-v4-lab-image` 重新打包，SD 由用户手动更新。独立板级固件使用 `make -C firmware sd` 构建，见 [E200 固件说明](../firmware/README.md)；不能使用原 FPV XSA 或 bitstream。
 
 `make test` 覆盖严格文件解析、电文及传播、GPS1 定点与字节协议、短场景 PS 供帧和错误注入。`make ps-verify` 单独运行 30 分钟的逐帧诊断。`make arm` 同时产出 ARM hard-float 可执行文件 `build/arm/app/ps/gnss-ps`。板端手工诊断步骤与计时边界见 [PS 供帧程序](ps-runtime.md)。
 
@@ -45,7 +45,7 @@ cmake --build build/arm-custom -j4
 | `artifacts/m0` | 环境、独立构建日志和结果 |
 | `artifacts/m1` | MATLAB 数值比较结果 |
 
-这些生成物已从 Git 忽略；算法、小型测试输入、许可证和来源清单保留在源码树。固件上游源码将按锁文件下载到项目自己的 `firmware/` 子目录，不借用 `fpv_capture/firmware/` 的工作树。
+这些生成物已从 Git 忽略；算法、小型测试输入、许可证和来源清单保留在源码树。固件上游源码按锁文件准备到项目自己的 `firmware/` 子目录，不借用 `fpv_capture/firmware/` 的工作树。
 
 `make reference` 同时直接编译multi-sdr-gps-sim的未修改C电文核心，输出 `build/reference/multi-nav-reference.json`（32个历书页+3个UTC/健康页和来源提交）。该固定子集在 `reference/multi-sdr-gps-sim-core/`，构建不读取用户的可变 `reference/multi-sdr-gps-sim/` checkout。原离线适配器的C头文件继承上游`curl/curl.h`依赖，主机需安装libcurl开发头文件；适配器不链接curl、不下载或访问硬件。
 

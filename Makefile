@@ -1,12 +1,13 @@
 .DEFAULT_GOAL := help
 MATLAB ?= /opt/Polyspace/R2020b/bin/matlab
 JOBS ?= 4
-.PHONY: help check-env verify-sources host test matlab arm reference ps-verify ps-arm-static
+.PHONY: help check-env verify-sources host test matlab matlab-bds arm reference ps-verify ps-arm-static
 help:
 	@echo "check-env      run host/MATLAB/Xilinx tool probes"
 	@echo "verify-sources verify hashes of local reference inputs"
 	@echo "test           build host library and run host tests"
 	@echo "matlab         run MATLAB GPS reference tests"
+	@echo "matlab-bds     run MATLAB BeiDou reference tests"
 	@echo "arm            cross-compile libraries and gnss-ps for E200"
 	@echo "ps-arm-static  build a static ARM diagnostic for E200"
 	@echo "ps-verify      run the 30-minute historical GPS1 frame simulation"
@@ -24,6 +25,8 @@ ps-verify: host
 	build/host/app/ps/gnss-ps verify reference/gps-sdr-sim/brdc0010.22n
 matlab: reference
 	"$(MATLAB)" -batch "addpath('matlab'); run_all('gps')"
+matlab-bds:
+	"$(MATLAB)" -batch "addpath('matlab'); run_all('bds')"
 arm: verify-sources
 	cmake -S . -B build/arm -DCMAKE_TOOLCHAIN_FILE=cmake/arm-linux-gnueabihf.cmake -DGNSS_TESTS=OFF
 	cmake --build build/arm -j$(JOBS)

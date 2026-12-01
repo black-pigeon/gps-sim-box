@@ -1,0 +1,11 @@
+firmware_id=e200-gnss-shell-v2
+bootargs=console=ttyPS0,115200 earlycon=cdns,mmio,0xe0000000 uio_pdrv_genirq.of_id=gnss-mailbox-uio
+bitstream_image=e200_gnss.bit
+bitstream_load_address=0x08000000
+kernel_image=zImage
+kernel_load_address=0x02080000
+devicetree_image=devicetree.dtb
+devicetree_load_address=0x02A00000
+ramdisk_image=rootfs.cpio.gz
+ramdisk_load_address=0x04000000
+uenvcmd=echo Firmware ${firmware_id}; if fatload mmc 0:1 ${bitstream_load_address} ${bitstream_image}; then if fpga loadb 0 ${bitstream_load_address} ${filesize}; then if fatload mmc 0:1 ${kernel_load_address} ${kernel_image}; then if fatload mmc 0:1 ${ramdisk_load_address} ${ramdisk_image}; then setenv ramdisk_size ${filesize}; if fatload mmc 0:1 ${devicetree_load_address} ${devicetree_image}; then bootz ${kernel_load_address} ${ramdisk_load_address}:${ramdisk_size} ${devicetree_load_address}; fi; fi; fi; fi; fi

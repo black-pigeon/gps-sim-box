@@ -1,0 +1,87 @@
+#!/bin/sh
+
+httpd=/usr/lib/e200-gnss-web/httpd
+webroot=/usr/share/e200-gnss-web
+bind=192.168.3.122:8080
+pid=/var/run/e200-gnss-web.pid
+supervisor=/usr/lib/e200-gnss-web/tx-supervisor
+tx_pid=/var/run/e200-gnss-tx.pid
+runtime=/run/e200-gnss-tx
+
+start_tx() {
+    [ -x "$supervisor" ] || return 0
+    if ! /usr/lib/e200-gnss-web/gnss-ps-diag check-nav-profile >/dev/null 2>&1; then return 0; fi
+    mkdir -p "$runtime" && chown root:www-data "$runtime" && chmod 0710 "$runtime" || return 1
+    start-stop-daemon -S -q -o -b -m -p "$tx_pid" -x "$supervisor"
+}
+
+stop_tx() {
+    [ -x "$supervisor" ] || return 0
+    start-stop-daemon -K -q -o -p "$tx_pid" -x "$supervisor" || return 1
+    for attempt in 1 2 3 4 5 6 7 8 9 10; do
+        if ! start-stop-daemon -K -q -t -p "$tx_pid" -x "$supervisor"; then
+            rm -f "$tx_pid"
+            return
+        fi
+        sleep 1
+    done
+    echo 'E200 GNSS Web: TX supervisor did not stop' >&2
+    return 1
+}
+
+# Grant only the dedicated web account access to the checked digital shell
+# and its two mailbox endpoints. No access to PS GPIO, /dev/mem or RF.
+permit_node() {
+    [ -c "$1" ] && [ ! -L "$1" ] && chgrp www-data "$1" && chmod "$2" "$1"
+}
+permit_digital() {
+    /usr/lib/e200-gnss-web/board-id >/dev/null 2>&1 || return 0
+    for chip in /sys/bus/gpio/devices/gpiochip*; do
+        link=$(readlink -f "$chip") || continue
+        case "$link" in
+            */43c10000.gpio/"${chip##*/}") permit_node "/dev/${chip##*/}" 0640 || return 1 ;;
+        esac
+    done
+    for uio in /sys/class/uio/uio*; do
+        [ -r "$uio/name" ] || continue
+        name=$(cat "$uio/name") && addr=$(cat "$uio/maps/map0/addr") &&
+            size=$(cat "$uio/maps/map0/size") && offset=$(cat "$uio/maps/map0/offset") || continue
+        [ "$((size))" = 65536 ] && [ "$((offset))" = 0 ] || continue
+        case "$name:$((addr == 0x43c20000)):$((addr == 0x43c30000))" in
+            gnss-mailbox-tx:1:0) permit_node "/dev/${uio##*/}" 0660 || return 1 ;;
+            gnss-mailbox-rx:0:1) permit_node "/dev/${uio##*/}" 0640 || return 1 ;;
+        esac
+    done
+}
+
+start() {
+    echo "Starting E200 GNSS Web on $bind"
+    permit_digital || return 1
+    start_tx || return 1
+    start-stop-daemon -S -q -o -b -m -p "$pid" -x "$httpd" -c www-data -- \
+        -f -p "$bind" -h "$webroot" -c /dev/null
+}
+
+stop() {
+    start-stop-daemon -K -q -o -p "$pid" -x "$httpd" || return 1
+    for attempt in 1 2 3; do
+        if ! start-stop-daemon -K -q -t -p "$pid" -x "$httpd"; then
+            rm -f "$pid"
+            stop_tx
+            return
+        fi
+        sleep 1
+    done
+    echo 'E200 GNSS Web: service did not stop' >&2
+    return 1
+}
+
+case "$1" in
+    start) start ;;
+    stop) stop ;;
+    restart)
+        stop || exit 1
+        start
+        ;;
+    *) echo "Usage: $0 {start|stop|restart}" >&2; exit 1 ;;
+esac

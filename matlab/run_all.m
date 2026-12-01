@@ -32,6 +32,10 @@ switch group
         fid=fopen(fullfile(out,'gps-navigation-comparison.json'),'w');
         assert(fid>=0);cleanup=onCleanup(@() fclose(fid));
         fprintf(fid,'%s\n',jsonencode(report));
+    case 'bds'
+        test_bds_time();
+        test_bds_b1i();
+        test_bds_d1();
     otherwise
         error('gnss:UnsupportedTestGroup','Test group is not implemented: %s',group);
 end

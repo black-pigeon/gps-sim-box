@@ -1,0 +1,29 @@
+/dts-v1/;
+/plugin/;
+
+/* Apply only after verifying navigation shell 0x474e0002. This overlay
+ * exposes its session and trace GPIOs; it does not bind or configure an RF device. */
+/ {
+    fragment@0 {
+        target-path = "/amba_pl";
+        __overlay__ {
+            #address-cells = <1>;
+            #size-cells = <1>;
+            gnss-nav-trace-control@43c70000 {
+                compatible = "gnss-mailbox-uio";
+                reg = <0x43c70000 0x10000>;
+                linux,uio-name = "gnss-nav-trace-control";
+            };
+            gnss-nav-trace-data@43c80000 {
+                compatible = "gnss-mailbox-uio";
+                reg = <0x43c80000 0x10000>;
+                linux,uio-name = "gnss-nav-trace-data";
+            };
+            gnss-nav-tx@43c60000 {
+                compatible = "gnss-mailbox-uio";
+                reg = <0x43c60000 0x10000>;
+                linux,uio-name = "gnss-nav-tx";
+            };
+        };
+    };
+};

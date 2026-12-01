@@ -1,0 +1,256 @@
+--- a/app/ps/static_scene.c
++++ b/app/ps/static_scene.c
+@@ -209,7 +209,7 @@
+ }
+ 
+ static int web_scene_open(const char *rinex,double lat,double lon,double height,unsigned seconds,int tx,
+-    unsigned models,gnss_web_gps_start start,const gnss_scene_waypoint *path,unsigned points,
++    unsigned models,gnss_web_gps_start start,const gnss_gps_time *recent,const gnss_scene_waypoint *path,unsigned points,
+     gnss_scene **out,gnss_scene_config *settings,gnss_error *e)
+ {
+     const double rad=3.14159265358979323846/180.0;
+@@ -233,6 +233,19 @@
+         .validity={.start_time={2190,500000},.end_time={2191,100000}},
+         .almanac={2190,516096},.leap_week=2191,.leap_day=1,.leap_count=18};
+     s.config.navigation.page_policy=(uint8_t)page_policy;
++    if(recent) {
++        if(!tx || recent->week<1 || recent->week>999999 || !isfinite(recent->tow) ||
++           recent->tow<0 || recent->tow>=604800 || fmod(recent->tow,6)!=0)
++            return fail(e,GNSS_E_RANGE,0,"Invalid recent GPS epoch","");
++        int32_t week=recent->week;
++        s.config.start=*recent;
++        s.config.max_channels=12;
++        s.config.navigation.page_policy=GNSS_LNAV_PAGES_WEEK_ALIGNED;
++        s.validity=(gnss_interval){{week-1,0},{week+1,0}};
++        s.almanac=(gnss_gps_time){week,floor(recent->tow/4096)*4096};
++        s.leap_week=week+1;
++        s.leap_day=1;
++    }
+     if(seconds<min_seconds) return fail(e,GNSS_E_RANGE,0,"Duration does not cover selected GPS start profile","");
+     if(models>GNSS_PROPAGATION_NOMINAL || seconds>(tx?120u:60u) || !wgs84(lat,lon,height,s.config.receiver_m))
+         return fail(e,GNSS_E_RANGE,0,"Invalid static web scene","");
+@@ -242,7 +255,7 @@
+ int gnss_e200_web_scene_open(const char *rinex,double lat,double lon,double height,unsigned seconds,
+     gnss_scene **out,gnss_scene_config *settings,gnss_error *e)
+ {
+-    return web_scene_open(rinex,lat,lon,height,seconds,0,GNSS_PROPAGATION_VACUUM,GNSS_WEB_GPS_START_LEGACY,NULL,0,out,settings,e);
++    return web_scene_open(rinex,lat,lon,height,seconds,0,GNSS_PROPAGATION_VACUUM,GNSS_WEB_GPS_START_LEGACY,NULL,NULL,0,out,settings,e);
+ }
+ 
+ int gnss_e200_web_tx_scene_open(const char *rinex,double lat,double lon,double height,unsigned seconds,
+@@ -266,8 +279,9 @@
+         out,settings,e);
+ }
+ 
+-int gnss_e200_web_tx_open_with_start(const char *rinex,const gnss_e200_web_waypoint *waypoints,unsigned count,
+-    unsigned seconds,unsigned models,gnss_web_gps_start start,gnss_scene **out,gnss_scene_config *settings,gnss_error *e)
++static int web_tx_open(const char *rinex,const gnss_e200_web_waypoint *waypoints,unsigned count,
++    unsigned seconds,unsigned models,gnss_web_gps_start start,const gnss_gps_time *recent,
++    gnss_scene **out,gnss_scene_config *settings,gnss_error *e)
+ {
+     if(!waypoints || !count || count>GNSS_SCENE_MAX_WAYPOINTS || (count>1 && seconds<60) || seconds>120)
+         return fail(e,GNSS_E_RANGE,0,"Invalid route count or duration","");
+@@ -275,7 +289,7 @@
+         return fail(e,GNSS_E_RANGE,0,"Invalid start profile for web TX scene","");
+     if(count==1)
+         return web_scene_open(rinex,waypoints[0].lat,waypoints[0].lon,waypoints[0].height_m,seconds,1,
+-            models,start,NULL,0,out,settings,e);
++            models,start,recent,NULL,0,out,settings,e);
+     gnss_scene_waypoint path[GNSS_SCENE_MAX_WAYPOINTS];
+     double weights[GNSS_SCENE_MAX_WAYPOINTS]={0}, total=0;
+     for(unsigned i=0;i<count;++i) {
+@@ -291,5 +305,18 @@
+     path[0].time_s=45;
+     for(unsigned i=1;i<count;++i) path[i].time_s=path[i-1].time_s+(seconds-50)*weights[i]/total;
+     return web_scene_open(rinex,waypoints[0].lat,waypoints[0].lon,waypoints[0].height_m,seconds,1,
+-        models,start,path,count,out,settings,e);
++        models,start,recent,path,count,out,settings,e);
++}
++
++int gnss_e200_web_tx_open_with_start(const char *rinex,const gnss_e200_web_waypoint *waypoints,unsigned count,
++    unsigned seconds,unsigned models,gnss_web_gps_start start,gnss_scene **out,gnss_scene_config *settings,gnss_error *e)
++{
++    return web_tx_open(rinex,waypoints,count,seconds,models,start,NULL,out,settings,e);
++}
++
++int gnss_e200_web_tx_open_recent(const char *rinex,const gnss_e200_web_waypoint *waypoints,unsigned count,
++    unsigned seconds,gnss_gps_time epoch,gnss_scene **out,gnss_scene_config *settings,gnss_error *e)
++{
++    return web_tx_open(rinex,waypoints,count,seconds,GNSS_PROPAGATION_NOMINAL,
++        GNSS_WEB_GPS_START_LEGACY,&epoch,out,settings,e);
+ }
+--- a/app/ps/static_scene.h
++++ b/app/ps/static_scene.h
+@@ -18,6 +18,8 @@
+ /* Nondefault starts are only available for the fixed historical static RF scene. */
+ int gnss_e200_web_tx_open_with_start(const char *rinex,const gnss_e200_web_waypoint *waypoints,unsigned count,
+     unsigned seconds,unsigned models,gnss_web_gps_start start,gnss_scene **out,gnss_scene_config *settings,gnss_error *e);
++int gnss_e200_web_tx_open_recent(const char *rinex,const gnss_e200_web_waypoint *waypoints,unsigned count,
++    unsigned seconds,gnss_gps_time epoch,gnss_scene **out,gnss_scene_config *settings,gnss_error *e);
+ int gnss_e200_web_tx_track_open(const char *rinex,const gnss_e200_web_waypoint *waypoints,unsigned count,
+     unsigned seconds,gnss_scene **out,gnss_scene_config *settings,gnss_error *e);
+ int gnss_e200_web_tx_open_profile(const char *rinex,const gnss_e200_web_waypoint *waypoints,unsigned count,
+--- a/app/ps/e200_v3.c
++++ b/app/ps/e200_v3.c
+@@ -429,8 +429,8 @@
+     if(!channels || channels>GNSS_WIRE_CHANNELS || scene_info.channels!=channels)
+         return fail(e,GNSS_E_RANGE,"Scene does not contain the requested number of GPS channels");
+     if(navigation) {
+-        const double gain=e200_ab_gain(getenv("E200_AB_GAIN_MODE"),channels);
+-        if(!gain || duration_ms!=120000 || channels>gnss_e200_ab_nav_capacity())
++        const double gain=stop_fd>=0 ? .04*sqrt(8.0/12.0) : e200_ab_gain(getenv("E200_AB_GAIN_MODE"),channels);
++        if(!gain || (stop_fd<0 && duration_ms!=120000) || channels>gnss_e200_ab_nav_capacity())
+             return fail(e,GNSS_E_RANGE,"A/B requires a supported 120-second lane/gain profile");
+         for(unsigned i=0;i<channels;++i) cfg.wire.amplitudes[i]=gain;
+     } else if(v4) for(unsigned i=0;i<channels;++i) cfg.wire.amplitudes[i]=.1;
+--- a/tools/e200/e200-lvds-check.c
++++ b/tools/e200/e200-lvds-check.c
+@@ -467,7 +467,7 @@
+     struct stat cancel_pipe;
+     if (fstat(STDIN_FILENO, &cancel_pipe) || !S_ISFIFO(cancel_pipe.st_mode) ||
+         !tx_uint(argv[2], 120, &seconds) || seconds < (count > 1 ? 60u : 1u) ||
+-        !tx_uint(argv[3], 78000, &value) || value % TX_ATTEN_STEP_MDB ||
++        !tx_uint(argv[3], E200_TX_ATTEN_LIMIT, &value) || value % TX_ATTEN_STEP_MDB ||
+         gnss_e200_tx_cancelled(STDIN_FILENO)) {
+         fputs("Invalid or cancelled resident web TX request\n", stderr);
+         return -1;
+@@ -477,45 +477,22 @@
+         if (!tx_double(p[0], -90, 90, &path[i].lat) || !tx_double(p[1], -180, 180, &path[i].lon) ||
+             !tx_double(p[2], -500, 100000, &path[i].height_m)) return -1;
+     }
+-    if (gnss_e200_v4_nav_profile(&error) || read_navigation_capability(&capability) ||
+-        capability != OFFSET_SHELL_CAP) {
+-        fputs("Resident web TX needs offset-IQ navigation PL\n", stderr);
++    if (!e200_web12_attenuation(value) || gnss_e200_ab_nav_capacity() != 12 ||
++        read_navigation_capability(&capability) || capability != OFFSET_SHELL_CAP) {
++        fputs("Web A/B TX requires the qualified 12-lane shielded profile\n", stderr);
+         return -1;
+     }
+-    const char *rinex = "/usr/share/e200-gnss-data/brdc0010.22n";
+-    const char *profile = getenv("E200_WEB_GPS_PROPAGATION");
+-    unsigned models = GNSS_PROPAGATION_NOMINAL;
+-    if (!profile) profile = "nominal";
+-    if (strcmp(profile, "vacuum") == 0)
+-        models = GNSS_PROPAGATION_VACUUM;
+-    else if (strcmp(profile, "tropo") == 0)
+-        models = GNSS_PROPAGATION_TROPOSPHERE;
+-    else if (strcmp(profile, "nominal") != 0) {
+-        fputs("Unknown web TX propagation profile\n", stderr);
+-        return -1;
+-    }
+-    const char *start_name = getenv("E200_WEB_GPS_START");
+-    if (!start_name) start_name = "legacy";
+-    gnss_web_gps_start start = GNSS_WEB_GPS_START_LEGACY;
+-    if (count == 1 && strcmp(start_name, "lnav-lead12") == 0)
+-        start = GNSS_WEB_GPS_START_LNAV_LEAD12;
+-    else if (count == 1 && strcmp(start_name, "lnav-week-page30") == 0)
+-        start = GNSS_WEB_GPS_START_WEEK_PAGE30;
+-    else if (count == 1 && strcmp(start_name, "lnav-week-page60") == 0)
+-        start = GNSS_WEB_GPS_START_WEEK_PAGE60;
+-    else if (strcmp(start_name, "legacy") != 0) {
+-        fputs("Unknown or unsupported web TX start profile\n", stderr);
+-        return -1;
+-    }
+-    int rc = gnss_e200_web_tx_open_with_start(rinex, path, count, seconds, models, start,
+-        &capture->scene, &capture->settings, &error);
++    const char *shielded = getenv("E200_NAV_RF_SHIELDED");
++    if (!shielded || strcmp(shielded,"yes") != 0) return -1;
++    const char *rinex = "/usr/share/e200-gnss-data/brdc0010.22n";
++    int rc = gnss_e200_web_tx_open_profile(rinex,path,count,seconds,GNSS_PROPAGATION_NOMINAL,
++        &capture->scene,&capture->settings,&error);
+     if (rc) {
+-        fprintf(stderr, "Resident web TX scene rejected: %s\n", error.message);
++        fprintf(stderr,"Web A/B scene rejected: %s\n",error.message);
+         return -1;
+     }
+-    printf("E200 GPS propagation: %s\n", profile);
+-    printf("E200 GPS start: profile=%s week=%d sow=%.0f\n", start_name, capture->settings.start.week,
+-        capture->settings.start.tow);
++    printf("E200 GPS start: week=%d sow=%.0f channels=%u\n",capture->settings.start.week,
++        capture->settings.start.tow,capture->settings.max_channels);
+     capture->tx_attenuation_mdb = value;
+     capture->tx_bandwidth_hz = OFFSET_TX_BW_HZ;
+     capture->offset_iq = true;
+@@ -665,8 +642,8 @@
+         fprintf(stderr, "usage: %s [--fixed-iq] [--7m68 | --61m44]\n       --nav-iq RINEX CONFIG FRAMES.gps1 IQ.trace\n       --nav-rf RINEX CONFIG FRAMES.gps1\n", argv[0]);
+         return 2;
+     }
+-    if (!rf || web) {
+-        fputs("A/B binary supports only the shielded --nav-rf bench command\n", stderr);
++    if (!rf) {
++        fputs("A/B binary supports only shielded navigation bench commands\n", stderr);
+         return 2;
+     }
+     setvbuf(stdout, NULL, _IOLBF, 0);
+--- a/firmware/board/e200/gnss-web/index.html
++++ b/firmware/board/e200/gnss-web/index.html
+@@ -47,7 +47,7 @@
+       <label>WGS‑84 椭球高（m）<input name="height_m" type="number" min="-500" max="100000" step="any" value="0" required></label>
+       <label>导出草稿时间（UTC）<input name="epoch" type="datetime-local" min="1980-01-06T00:00:00" max="9999-12-31T23:59:59" step="1" required></label>
+       <label>时长（秒）<input name="duration_s" type="number" min="1" max="120" step="1" value="120" required></label>
+-      <label>TX1 衰减（dB）<input name="attenuation_db" type="number" min="0" max="78" step="0.25" value="60" required></label>
++      <label>TX1 衰减（dB）<input name="attenuation_db" type="number" min="30" max="89.75" step="0.25" value="89.75" required></label>
+     </div>
+     <label for="tx-mode">发射模式</label>
+     <select id="tx-mode"><option value="static">静态点</option><option value="track">地图轨迹</option></select>
+@@ -76,13 +76,13 @@
+   </form>
+   <section id="tx-card" aria-labelledby="tx-title">
+     <h2 id="tx-title">板端发射</h2>
+-    <p class="note">TX 使用内置历史星历：2022-01-01 00:13:42 UTC。上面的导出草稿时间不用于发射。</p>
++    <p class="note">GPS 广播星历：brdc0010.22n。固定从 2022-01-01 00:13:42 UTC 回放，草稿时间仅用于导出。61.44 MSPS / 36 MHz，最多 12 颗可用卫星等幅输出。</p>
+     <div class="actions"><button type="button" id="tx-start" disabled>开始发送</button><button type="button" id="tx-stop" disabled>停止发送</button></div>
+     <p id="tx-report" aria-live="polite">正在读取板端状态…</p>
+   </section>
+   <section id="digital-card" aria-labelledby="digital-title">
+     <h2 id="digital-title">板端数字验证</h2>
+-    <p class="note">仅使用上面的经纬度、椭球高和时长。使用固定历史星历（2022-01-01 00:00:00 UTC）；草稿时间和 TX1 衰减不会下发。</p>
++    <p class="note">独立数字验证需要单独的数字位流；本固件用于 12 路屏蔽台架。</p>
+     <p id="digital-capability" aria-live="polite">正在检查 FPGA 位流…</p>
+     <p id="digital-report" aria-live="polite">未运行。</p>
+   </section>
+--- a/firmware/board/e200/gnss-web/tx.js
++++ b/firmware/board/e200/gnss-web/tx.js
+@@ -9,7 +9,7 @@
+     running: 'FPGA 已确认开始发送。', draining: 'DAC 已排空，等待核对停机。',
+     stopping: '停止请求已接受，等待板端确认。', done: '发送完成，板端已确认静音。',
+     stopped: '发送已停止。', failed: '本次发送未完成。', cleanup_unconfirmed: '未确认停机清理，后续启动已禁止。',
+-    unavailable: '当前没有可用的导航 TX 服务。', link_not_configured: '板端尚未配置传导链路。',
++    unavailable: '当前没有可用的导航 TX 服务。', link_not_configured: '板端尚未配置屏蔽链路。',
+     below_link_floor: '设置低于当前链路允许的最小衰减。', busy: '已有一次发送在运行。', no_matching_run: '当前运行已变化，请查看板端状态。'};
+   const reason = {deadline: '板端超时', preflight: '未通过板端检查（时钟、设备占用或场景参数）',
+     evidence: '运行回执不完整或顺序错误', runner_failed: '板端执行失败',
+--- a/firmware/board/e200/gnss-web/tx-runner
++++ b/firmware/board/e200/gnss-web/tx-runner
+@@ -62,25 +62,14 @@
+     exit "$rc"
+ }
+ 
+-# Root-local selection for controlled comparisons. CGI requests cannot set it.
+-propagation=nominal
+-if [ -e /etc/e200-gnss-propagation ]; then
+-    propagation=$(cat /etc/e200-gnss-propagation) || preflight_failed
+-fi
+-case "$propagation" in nominal|vacuum|tropo) ;; *) preflight_failed ;; esac
+-E200_WEB_GPS_PROPAGATION=$propagation
+-export E200_WEB_GPS_PROPAGATION
+-
++# This image uses a separate opt-in for the shielded 12-lane fixture.
+ [ "$#" -ge 5 ] && [ "$#" -le 50 ] && [ "$((($# - 2) % 3))" -eq 0 ] || preflight_failed
+ umask 077
+-# Board-local A/B selection. Routes always keep their original start.
+-start=legacy
+-if [ "$#" -eq 5 ] && [ -e /etc/e200-gnss-start-profile ]; then
+-    start=$(cat /etc/e200-gnss-start-profile) || preflight_failed
+-fi
+-case "$start" in legacy|lnav-lead12|lnav-week-page30|lnav-week-page60) ;; *) preflight_failed ;; esac
+-E200_WEB_GPS_START=$start
+-export E200_WEB_GPS_START
++floor=$(cat /etc/e200-gnss-web12-shielded-floor.conf) || preflight_failed
++case "$floor:$2" in [3-8][0-9][0-9][0-9][0-9]:[3-8][0-9][0-9][0-9][0-9]) ;; *) preflight_failed ;; esac
++[ "$floor" -le 89750 ] && [ "$2" -le 89750 ] && [ "$((floor % 250))" -eq 0 ] && [ "$(($2 % 250))" -eq 0 ] || preflight_failed
++[ "$2" -ge "$floor" ] || preflight_failed
++export E200_NAV_RF_SHIELDED=yes
+ exec 7>/run/e200-lvds-session.lock || preflight_failed
+ flock -n 7 || preflight_failed
+ exec 9>/run/e200-lvds.lock || preflight_failed

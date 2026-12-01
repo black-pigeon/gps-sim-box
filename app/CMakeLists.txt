@@ -12,3 +12,9 @@ add_library(gnss-ad9361 STATIC
 target_include_directories(gnss-ad9361 PUBLIC
     ${v}/include ${v}/lib/ad9361 ${v}/lib/no_os ${v}/lib/linux_platform)
 target_link_libraries(gnss-ad9361 PUBLIC m)
+
+add_executable(e200-lvds-check ../tools/e200/e200-lvds-check.c)
+target_link_libraries(e200-lvds-check PRIVATE gnss-ad9361 gnss-e200-runtime)
+target_compile_options(e200-lvds-check PRIVATE -Wall -Wextra -Werror)
+
+target_include_directories(e200-lvds-check PRIVATE ${CMAKE_SOURCE_DIR}/firmware/board/e200/gnss-web)

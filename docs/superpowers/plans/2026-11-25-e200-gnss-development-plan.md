@@ -8,7 +8,7 @@
 
 **Tech Stack:** Zynq-7020、E200、ADI no-OS、C11、CMake/CTest、Verilog/SystemVerilog、Vivado/Vitis 2022.2、Icarus/Verilator/XSim、MATLAB R2020b、Python 3、现有锁版本 Linux/Buildroot 工具链。
 
-**Spec:** `../specs/2026-11-25-e200-gnss-design.md`。2026-11-25 用户已授权实施，确认 E200＋AD9361 和 MAX-M8Q。当前 T01/T02 部分完成，详细证据见 `../../progress.md`；M0 实物参数、最终数值格式和 ABI 仍待冻结。
+**Spec:** `../specs/2026-11-25-e200-gnss-design.md`。2026-11-25 用户已授权实施，确认 E200＋AD9361 和 MAX-M8Q。2026-11-26 实施状态见[计划与设计对照](../../progress.md#开发计划与设计对照2026-11-26)及[验证矩阵](../../verification-matrix.md)：GPS 1–8 星数字链路已上板，完整 RF、北斗和产测里程碑仍待完成。下面各任务保留原始完整验收要求。
 
 ## 当前执行范围：优先完成 SDR 信号源
 
@@ -179,7 +179,7 @@ void gnss_radio_close(struct gnss_radio *radio);
 
 ### T05：可移植 PS 算法库与参数 ABI
 
-2026-11-25 GPS软件子集已实现于 `app/gnss/`：RINEX2/SEM、同源量化、完整LNAV、传播、固定通道场景及样本符号事件；主机30分钟遍历、ARM交叉编译和独立MATLAB对照通过。2026-11-26 接通 GPS 定点、线协议及主机队列，见 [GPS1](../../ps-pl-abi.md) 和 [误差预算](../../ps-numeric-budget.md)。以下复合条目中的 BDT、30 分钟逐帧供帧与板端运行仍待完成。
+2026-11-25 GPS软件子集已实现于 `app/gnss/`：RINEX2/SEM、同源量化、完整LNAV、传播、固定通道场景及样本符号事件；主机30分钟遍历、ARM交叉编译和独立MATLAB对照通过。2026-11-26 接通 GPS 定点、线协议及主机队列，见 [GPS1](../../ps-pl-abi.md) 和 [误差预算](../../ps-numeric-budget.md)。GPS 主机侧 30 分钟逐帧覆盖、E200 v4 板端短测已验证；板端八星长测已发起，BDT 和双系统协议尚未实现。
 
 **新增：** `core/include/gnss_scene.h`、`core/src/{time,rinex,orbit,range,scene,gps_lnav,wire}.c`、`include/gnss_wire.h`、`tests/core/`、`tests/crossmodel/compare_epochs.py`。
 **输入：** T02/T04 与 M0 ABI；**输出：** 主机和 ARM 相同的场景 API、可序列化 EpochFrame。

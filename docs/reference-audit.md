@@ -8,8 +8,8 @@
 | --- | --- | --- |
 | `app/radio_vendor/` | no-OS、Linux SPI/GPIO、板级默认值和控制函数 | 当前按导入字节保持不变；业务封装写在外层 |
 | `reference/e200-board/` | 本地私有的 E200 引脚及原有约束审计输入 | 不纳入 Git；尚未直接用于 GNSS 顶层；不能照搬 capture CDC 约束 |
-| `firmware/versions.mk`、`firmware/sources.lock.json` | 后续固件的版本基线 | 构建器尚未接入，无参考目录软链接 |
-| `firmware/board/e200/u-boot/` | UART/内存/网口等基础启动参考 | 无 GNSS bitstream，不能单独生成可启动包 |
+| `firmware/versions.mk`、`firmware/sources.lock.json` | 后续固件的版本基线 | 独立 E200 构建器读取 `sources.lock.json`，无参考目录软链接 |
+| `firmware/board/e200/u-boot/` | UART/内存/网口等基础启动参考 | 与独立硬件导出、FSBL 和 Linux DT 配套使用 |
 | `reference/gps-sdr-sim/` | MIT 独立算法对照和归档星历 | 不链接到最终固件；通过 test-only C adapter 生成向量 |
 | `reference/multi-sdr-gps-sim-core/` | MIT固定导航核心及SEM参考 | 原文件不改；生产PS适配层复用，保留全部来源哈希 |
 

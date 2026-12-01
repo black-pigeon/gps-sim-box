@@ -29,6 +29,20 @@ static int submit(void *opaque,const uint8_t *data,size_t length,int final,gnss_
     return rc;
 }
 
+struct trace {
+    gnss_ps_stage stage[32];
+    int status[32];
+    unsigned count;
+};
+
+static void observe(void *opaque,gnss_ps_stage stage,int status)
+{
+    struct trace *trace=opaque;
+    assert(trace->count<32);
+    trace->stage[trace->count]=stage;
+    trace->status[trace->count++]=status;
+}
+
 static gnss_scene *open_scene(const char *path)
 {
     gnss_rinex_table table={0};gnss_page_bank bank;
@@ -62,6 +76,8 @@ int main(int argc,char **argv)
     assert(gnss_ps_stream_open(scene,&bad,&ps,NULL)==GNSS_E_RANGE && !ps);
     assert(!gnss_ps_stream_open(scene,&cfg,&ps,NULL));
     struct sink s={.reject_attempt=2};
+    struct trace trace={0};
+    gnss_ps_stream_set_observer(ps,observe,&trace);
     assert(!gnss_queue_create(origin,&s.queue,NULL));
     gnss_queue_info qi;
     gnss_ps_stream_info pi;
@@ -70,8 +86,15 @@ int main(int argc,char **argv)
     assert(gnss_ps_stream_service(ps,0,submit,&s,NULL)==GNSS_E_CAPACITY);
     assert(!gnss_ps_stream_get_info(ps,&pi,NULL) && pi.next_sample==origin+frame && pi.end_sample==end && pi.frames_submitted==1);
     assert(!gnss_queue_get_info(s.queue,&qi,NULL) && qi.pending==1);
+    const gnss_ps_stage fresh[]={GNSS_PS_GENERATE,GNSS_PS_ENCODE,GNSS_PS_SUBMIT,GNSS_PS_FRAME_RESULT};
+    assert(trace.count==8);
+    for(unsigned i=0;i<8;++i) assert(trace.stage[i]==fresh[i%4]);
+    assert(trace.status[3]==0 && trace.status[7]==GNSS_E_CAPACITY);
     assert(!gnss_ps_stream_service(ps,qi.pending,submit,&s,NULL) && s.accepted==3 && s.attempts==4);
-    assert(!gnss_ps_stream_service(ps,2,submit,&s,NULL) && s.attempts==4);
+    assert(trace.count==14 && trace.stage[8]==GNSS_PS_SUBMIT && trace.stage[9]==GNSS_PS_FRAME_RESULT);
+    assert(trace.status[9]==0);
+    for(unsigned i=0;i<4;++i) assert(trace.stage[10+i]==fresh[i]);
+    assert(!gnss_ps_stream_service(ps,2,submit,&s,NULL) && s.attempts==4 && trace.count==14);
     s.reject_attempt=6; /* Reject the final marker along with its frame. */
     for(uint64_t n=origin;n<end;++n) {
         assert(!gnss_queue_tick(s.queue,&sample,NULL) && sample.sample==n && !sample.silent);

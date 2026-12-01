@@ -8,4 +8,4 @@ e0237dffa6805091013cd6f6ff29aefff2b6e7fd4c3a07bb60a5edfff6c68246  artifacts/e200
 82ade0e4ce6911f5502d71227653221ccefc28018668046619d4b4102f73a4aa  artifacts/e200-ps-pl/web12-legacy-nav-20261130/install/uEnv.txt
 9a2b050c012adda14f3d17ed6d500f0682383cf99e7fca8b402296bcb0876959  artifacts/e200-ps-pl/web12-legacy-nav-20261130/install/rootfs-gnss-rf-ab-12-web-live-2022-tx30.cpio.gz
 fdac191dab7455a59cc1e3030b5e7938ee9606153a88af4bf22f32b9deb8034d  artifacts/e200-ps-pl/web12-refresh-20261130/ephemeris/brdc3330.26n
-37e069d0dce5e65f60200114fffcd6b0a0df50e9cc8b38e1b0edde979ef36075  artifacts/e200-ps-pl/expanded-lane-spike.GMtG0T/full-board-12-sat-slice/out/project/e200_gnss.runs/impl_1/e200_gnss.bit
+37e069d0dce5e65f60200114fffcd6b0a0df50e9cc8b38e1b0edde979ef36075  artifacts/e200-ps-pl/deploy-12.UAEmLs/install/e200_gnss_rf_ab_12.bit

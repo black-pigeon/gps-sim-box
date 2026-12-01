@@ -1,0 +1,71 @@
+/ {
+	model = "ANTSDR E200 GNSS board bring-up";
+	compatible = "microphase,antsdr-e200", "xlnx,zynq-7000";
+
+	aliases {
+		serial0 = &uart0;
+		ethernet0 = &gem0;
+		mmc0 = &sdhci0;
+		spi0 = &spi0;
+		spi1 = &qspi;
+	};
+};
+
+&clkc {
+	fclk-enable = <3>;
+};
+
+&sdhci0 {
+	disable-wp;
+};
+
+&spi0 {
+	/* EMIO is wired; the board shell has no userspace RF device. */
+	num-cs = <1>;
+};
+
+&axi_ad9361_0 {
+	/* Keep address provenance without probing an RF driver at boot. */
+	status = "disabled";
+};
+
+&gnss_id {
+	compatible = "xlnx,xps-gpio-1.00.a";
+	gpio-controller;
+	#gpio-cells = <2>;
+	xlnx,gpio-width = <32>;
+	xlnx,tri-default = <0xffffffff>;
+	gpio-line-names = "gnss-shell-id";
+};
+
+&gnss_mailbox_tx {
+	compatible = "gnss-mailbox-uio";
+	/delete-property/ gpio-controller;
+	/delete-property/ #gpio-cells;
+	linux,uio-name = "gnss-mailbox-tx";
+};
+
+&gnss_mailbox_rx {
+	compatible = "gnss-mailbox-uio";
+	/delete-property/ gpio-controller;
+	/delete-property/ #gpio-cells;
+	linux,uio-name = "gnss-mailbox-rx";
+};
+
+&gem0 {
+	phy-mode = "rgmii-id";
+	phy-handle = <&rtl8211f_phy>;
+
+	mdio {
+		#address-cells = <1>;
+		#size-cells = <0>;
+		rtl8211f_phy: ethernet-phy@1 {
+			compatible = "ethernet-phy-ieee802.3-c22";
+			reg = <1>;
+		};
+	};
+};
+
+&gmii_to_rgmii_0 {
+	phy-handle = <&rtl8211f_phy>;
+};

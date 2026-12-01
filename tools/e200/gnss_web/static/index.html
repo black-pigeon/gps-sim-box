@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>E200 场景控制台</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+<header><div class="frame mast"><div><p class="eyebrow">E200 / GNSS LAB</p><h1>场景控制台</h1></div><span class="badge">仅模拟 · 无射频</span></div></header>
+<main class="frame">
+  <p class="notice">此版本只演练任务流程，不生成或输出射频信号，不连接接收机。</p>
+  <p id="message" role="status" class="message"></p>
+  <div class="layout">
+    <section aria-labelledby="scenario-title">
+      <h2 id="scenario-title">静态场景</h2>
+      <div class="actions"><label class="grow">已保存场景 <select id="saved"><option value="">选择场景</option></select></label><button id="copy" type="button" disabled>复制</button></div>
+      <form id="scene-form">
+        <label>场景名称 <input name="name" value="悉尼静态点" maxlength="80" required></label>
+        <div class="fields">
+          <label>纬度（°） <input name="lat" type="number" step="any" min="-90" max="90" value="-34" required></label>
+          <label>经度（°） <input name="lon" type="number" step="any" min="-180" max="180" value="151" required></label>
+          <label>椭球高（m） <input name="height_m" type="number" step="any" min="-500" max="100000" value="0" required></label>
+          <label>时长（秒） <input name="duration_s" type="number" min="1" max="60" value="10" required></label>
+        </div>
+        <label>场景时间（带时区） <input name="epoch" value="2022-01-01T00:13:42Z" maxlength="25" required></label>
+        <p class="muted">模拟数据集：2022 年 1 月 1 日 UTC；不使用板端当前时间。</p>
+        <div class="fields">
+          <label>信号配置 <input value="GPS L1 C/A · 静态" readonly></label>
+          <label>目标 TX1 衰减（dB） <input name="attenuation_db" type="number" min="50" max="89.75" step="0.25" value="71.75" required></label>
+        </div>
+        <p class="muted">模拟下限：50 dB · 不代表台架校准 · 芯片读回：不可用</p>
+        <div class="actions"><button id="save" type="submit">保存场景</button><button id="preflight" type="button" disabled>模拟预检</button></div>
+      </form>
+    </section>
+    <div class="side">
+      <section aria-labelledby="task-title">
+        <h2 id="task-title">本次任务</h2>
+        <p class="task-state" id="task-state">模拟 · 空闲</p>
+        <p class="muted" id="task-details">尚无任务。</p>
+        <progress id="progress" aria-label="模拟任务进度" value="0" max="1"></progress>
+        <div class="actions"><button id="start" class="primary" disabled>开始模拟</button><button id="stop" class="danger" disabled>停止任务</button></div>
+        <p class="muted">模拟完成不代表物理静音确认。</p>
+      </section>
+      <section aria-labelledby="gpx-title">
+        <h2 id="gpx-title">GPX 轨迹预览</h2>
+        <label>仅本地预览，不参与输出 <input id="gpx" type="file" accept=".gpx,application/gpx+xml,application/xml"></label>
+        <p class="muted" id="gpx-summary"></p>
+        <canvas hidden id="track" width="400" height="160" aria-label="离线轨迹示意图"></canvas>
+      </section>
+    </div>
+    <section class="history" aria-labelledby="history-title"><h2 id="history-title">任务记录</h2><div id="history"><p class="muted">暂无记录。</p></div></section>
+  </div>
+</main>
+</body>
+</html>
