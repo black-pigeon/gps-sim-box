@@ -1,0 +1,355 @@
+--- a/app/ps/e200_unified_regs.h
++++ b/app/ps/e200_unified_regs.h
+@@ -8,6 +8,7 @@
+ #define E200_REGS_ABI 1u
+ #define E200_REGS_CAPS 0x1fu
+ #define E200_REGS_CLOCK_CAP 0x434c4b02u
++#define E200_REGS_CLOCK_CONTROL 0x20u
+ 
+ enum e200_unified_offset {
+     E200_REGS_ID=0x00, E200_REGS_CLOCK_PROFILE=0x08,
+@@ -15,12 +16,15 @@
+     E200_REGS_MAILBOX_TX=0x20, E200_REGS_MAILBOX_RX=0x30,
+     E200_REGS_SESSION=0x40, E200_REGS_TRACE_CONTROL=0x50,
+     E200_REGS_TRACE_DATA=0x60, E200_REGS_SESSION_STATUS=0x48,
+-    E200_REGS_CLOCK_FLAGS=0x78, E200_REGS_CLOCK_CYCLES=0x80, E200_REGS_CLOCK_DAC=0x88
++    E200_REGS_CLOCK_FLAGS=0x78, E200_REGS_CLOCK_CYCLES=0x80, E200_REGS_CLOCK_DAC=0x88,
++    E200_REGS_CLOCK_MODE=0xa0, E200_REGS_CLOCK_MODE_STATUS=0xa4
+ };
+ 
+ struct e200_web_registers {
+-    uint32_t flags, cycles, dac, session;
++    uint32_t flags, cycles, dac, session, features, clock_control;
+ };
+ enum e200_web_probe { E200_WEB_NO_MAP, E200_WEB_BAD_PROFILE, E200_WEB_CHANGING, E200_WEB_VERIFIED };
+ enum e200_web_probe e200_web_read_registers(struct e200_web_registers *out);
++enum e200_clock_apply { E200_CLOCK_APPLIED, E200_CLOCK_UNSUPPORTED, E200_CLOCK_BUSY, E200_CLOCK_UNCONFIRMED };
++enum e200_clock_apply e200_web_configure_clock(unsigned mode, unsigned code);
+ #endif
+--- a/app/ps/e200_v3.c
++++ b/app/ps/e200_v3.c
+@@ -158,6 +158,7 @@
+         result=E200_WEB_BAD_PROFILE;
+         if (unified_id(&ep)) {
+             out->session=ep.regs[E200_REGS_SESSION_STATUS/4];
++            out->features=ep.regs[E200_REGS_FEATURES/4];
+             result=E200_WEB_CHANGING;
+             /* Bracket the live cycle count with the flags (including the window sequence).
+              * Verify the count and DAC again without writing the shared snapshot latch. */
+@@ -165,12 +166,15 @@
+                 uint32_t flags=ep.regs[E200_REGS_CLOCK_FLAGS/4];
+                 uint32_t cycles=ep.regs[E200_REGS_CLOCK_CYCLES/4];
+                 uint32_t dac=ep.regs[E200_REGS_CLOCK_DAC/4];
++                uint32_t control=(out->features & E200_REGS_CLOCK_CONTROL) ?
++                    ep.regs[E200_REGS_CLOCK_MODE_STATUS/4] : 0;
+                 if (cycles!=ep.regs[E200_REGS_CLOCK_CYCLES/4] ||
+                     dac!=ep.regs[E200_REGS_CLOCK_DAC/4] || flags!=ep.regs[E200_REGS_CLOCK_FLAGS/4])
+                     continue;
+                 out->flags=flags;
+                 out->cycles=cycles;
+                 out->dac=dac;
++                out->clock_control=control;
+                 result=E200_WEB_VERIFIED;
+                 break;
+             }
+@@ -179,6 +183,38 @@
+     close_endpoint(&ep);
+     return result;
+ }
++
++enum e200_clock_apply e200_web_configure_clock(unsigned mode, unsigned code)
++{
++    struct endpoint ep={.fd=-1};
++    enum e200_clock_apply result=E200_CLOCK_UNSUPPORTED;
++    if (mode>2 || code>65535) return result;
++    if (!open_endpoint(&ep,"e200-gnss-regs",E200_REGS_BASE,1)) {
++        result=E200_CLOCK_BUSY;
++        goto done;
++    }
++    if (!unified_id(&ep) || !(ep.regs[E200_REGS_FEATURES/4]&E200_REGS_CLOCK_CONTROL)) goto done;
++    result=E200_CLOCK_BUSY;
++    if ((ep.regs[E200_REGS_SESSION_STATUS/4]&0xffff044fu)!=0x4e540040u) goto done;
++    uint32_t status=ep.regs[E200_REGS_CLOCK_MODE_STATUS/4];
++    if ((ep.regs[E200_REGS_CLOCK_MODE/4]^status)&4u) goto done;
++    const uint32_t command=(code<<16)|((status^4u)&4u)|mode;
++    ep.regs[E200_REGS_CLOCK_MODE/4]=command;
++    mmio_sync();
++    result=E200_CLOCK_UNCONFIRMED;
++    for (unsigned i=0;i<20;++i) {
++        status=ep.regs[E200_REGS_CLOCK_MODE_STATUS/4];
++        if ((status&7u)==(command&7u) &&
++            (mode || (ep.regs[E200_REGS_CLOCK_DAC/4]&0x3ffffu)==(0x20000u|code))) {
++            result=E200_CLOCK_APPLIED;
++            break;
++        }
++        nanosleep(&(struct timespec){.tv_nsec=1000000},NULL);
++    }
++done:
++    close_endpoint(&ep);
++    return result;
++}
+ 
+ static void view_endpoint(struct endpoint *ep,const struct endpoint *owner,unsigned offset)
+ {
+--- a/firmware/board/e200/gnss-web/index.html
++++ b/firmware/board/e200/gnss-web/index.html
+@@ -35,6 +35,11 @@
+   #tx-board dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: .5rem 1rem; margin: 0; }
+   #tx-board dt { font-size: .875rem; color: #40536b; }
+   #tx-board dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
++  #tx-clock-controls { margin: .8rem 0 0; border: 0; padding: 0; min-width: 0; }
++  #tx-clock-controls[hidden], #tx-clock-input[hidden] { display: none; }
++  #tx-clock-controls .fields { align-items: end; }
++  #tx-clock-controls select { display: block; margin-top: .25rem; max-width: 100%; font: inherit; }
++  #tx-clock-report { margin: .45rem 0 0; }
+   #tx-report { white-space: pre-line; overflow-wrap: anywhere; }
+   #track-map { width: 100%; aspect-ratio: 2; background: #e5f1fa; border: 1px solid #889bb0; display: block; margin-top: .5rem; }
+   #track-points { max-height: 10rem; overflow: auto; }
+@@ -94,6 +99,21 @@
+         <div><dt>FPGA / 会话</dt><dd id="tx-board-fpga">—</dd></div>
+         <div><dt>射频资源</dt><dd id="tx-board-resources">—</dd></div>
+       </dl>
++      <fieldset id="tx-clock-controls" hidden>
++        <legend>晶振控制</legend>
++        <div class="fields">
++          <label for="tx-clock-mode">模式<select id="tx-clock-mode">
++            <option value="manual">手动 DAC</option>
++            <option value="10mhz">外部参考 · 10 MHz</option>
++            <option value="pps">外部参考 · PPS</option>
++          </select></label>
++          <label for="tx-clock-dac" id="tx-clock-input" hidden>DAC 码值（0–65535）
++            <input type="number" id="tx-clock-dac" min="0" max="65535" step="1" required>
++          </label>
++        </div>
++        <div class="actions"><button type="button" id="tx-clock-apply" disabled>应用时钟配置</button></div>
++        <p id="tx-clock-report" role="status"></p>
++      </fieldset>
+     </section>
+     <label for="tx-nav">广播星历</label>
+     <select id="tx-nav"><option value="legacy">brdc0010.22n · 2022-01-01 00:13:42 UTC</option><option value="recent">brdc3330.26n · 2026-11-29 17:29:42 UTC</option></select>
+--- a/firmware/board/e200/gnss-web/tx-common.h
++++ b/firmware/board/e200/gnss-web/tx-common.h
+@@ -31,8 +31,8 @@
+ 
+ struct tx_point { double lat, lon, height; };
+ enum tx_nav { TX_NAV_LEGACY, TX_NAV_RECENT, TX_NAV_UPLOADED };
+-struct tx_scene { unsigned points, seconds, attenuation; bool continuous; enum tx_nav nav; struct tx_point point[TX_MAX_POINTS]; };
+-enum tx_command { TX_INVALID, TX_STATUS, TX_START, TX_STOP, TX_ATTEN };
++struct tx_scene { unsigned points, seconds, attenuation, clock_mode, clock_dac; bool continuous; enum tx_nav nav; struct tx_point point[TX_MAX_POINTS]; };
++enum tx_command { TX_INVALID, TX_STATUS, TX_START, TX_STOP, TX_ATTEN, TX_CLOCK };
+ 
+ static inline int tx_uint(const char *s, unsigned max, unsigned *value)
+ {
+@@ -68,6 +68,12 @@
+         return TX_STOP;
+     }
+ #ifdef E200_WEB12
++    if (!strcmp(text, "clock,10mhz")) { s->clock_mode = 1; return TX_CLOCK; }
++    if (!strcmp(text, "clock,pps")) { s->clock_mode = 2; return TX_CLOCK; }
++    if (!strncmp(text, "clock,manual,", 13) && tx_uint(text + 13, 65535u, &s->clock_dac)) {
++        s->clock_mode = 0;
++        return TX_CLOCK;
++    }
+     if (!strncmp(text, "atten,", 6)) {
+         char *run = text + 6;
+         if (strspn(run, "0123456789abcdef") != 16 || run[16] != ',' ||
+--- a/firmware/board/e200/gnss-web/tx-cgi.c
++++ b/firmware/board/e200/gnss-web/tx-cgi.c
+@@ -40,7 +40,7 @@
+         struct tx_scene scene;
+         const char *id;
+         enum tx_command command = tx_parse(copy, &scene, &id);
+-        if (command != TX_START && command != TX_STOP && command != TX_ATTEN) goto bad;
++        if (command != TX_START && command != TX_STOP && command != TX_ATTEN && command != TX_CLOCK) goto bad;
+     } else if (strcmp(env("REQUEST_METHOD"), "GET")) {
+         return cgi_json("405 Method Not Allowed", "{\"state\":\"invalid_method\"}");
+     }
+--- a/firmware/board/e200/gnss-web/tx-supervisor.c
++++ b/firmware/board/e200/gnss-web/tx-supervisor.c
+@@ -306,7 +306,7 @@
+ static void board_status(char *json, size_t size)
+ {
+     const char *fpga = "unavailable", *session = "unavailable", *resources = "unavailable";
+-    char clock[160] = "null";
++    char clock[240] = "null";
+     int lock = open("/run/e200-lvds.lock", O_RDONLY | O_CREAT | O_CLOEXEC, 0600);
+     if (lock >= 0 && !flock(lock, LOCK_SH | LOCK_NB)) {
+         resources = board_resources();
+@@ -326,9 +326,17 @@
+                 char ppb[24] = "null", dac[8] = "null";
+                 if (valid) snprintf(ppb, sizeof(ppb), "%" PRId64, 5 * ((int64_t)r.cycles - 200000000));
+                 if (r.dac & 0x20000u) snprintf(dac, sizeof(dac), "%u", r.dac & 0xffffu);
+-                snprintf(clock, sizeof(clock), "{\"reference\":\"%s\",\"valid\":%s,\"error_ppb\":%s,\"dac\":%s,\"dac_busy\":%s}",
++                const char *mode = "legacy";
++                if (r.features & E200_REGS_CLOCK_CONTROL) {
++                    static const char *const modes[] = {"manual", "10mhz", "pps", "unknown"};
++                    mode = modes[r.clock_control & 3u];
++                }
++                snprintf(clock, sizeof(clock), "{\"reference\":\"%s\",\"valid\":%s,\"error_ppb\":%s,\"dac\":%s,\"dac_busy\":%s,\"mode\":\"%s\",\"locked\":%s,\"holdover\":%s,\"limited\":%s}",
+                     (r.flags & 4u) ? "pps" : "10mhz", valid ? "true" : "false", ppb, dac,
+-                    (r.dac & 0x10000u) ? "true" : "false");
++                    (r.dac & 0x10000u) ? "true" : "false", mode,
++                    (r.clock_control & 8u) ? "true" : "false",
++                    (r.clock_control & 16u) ? "true" : "false",
++                    (r.clock_control & 32u) ? "true" : "false");
+             }
+         }
+     } else if (lock >= 0 && errno == EWOULDBLOCK) fpga = "busy";
+@@ -337,6 +345,29 @@
+         fpga, session, resources, clock);
+ }
+ 
++static const char *apply_clock(unsigned mode, unsigned code)
++{
++    if (job.pid || access(E200_TX_DIRTY, F_OK) == 0) return "clock_busy";
++    const char *paths[] = {"/run/e200-lvds-session.lock", "/run/e200-lvds.lock", "/run/e200-clock-ref.lock"};
++    int locks[] = {-1, -1, -1};
++    const char *error = "clock_busy";
++    for (unsigned i = 0; i < sizeof(locks) / sizeof(*locks); ++i) {
++        locks[i] = open(paths[i], O_RDONLY | O_CREAT | O_CLOEXEC, 0600);
++        if (locks[i] < 0 || flock(locks[i], (i == 1 ? LOCK_SH : LOCK_EX) | LOCK_NB)) goto done;
++    }
++    if (!read_field("/sys/class/fpga_manager/fpga0/state", "operating")) goto done;
++    switch (e200_web_configure_clock(mode, code)) {
++    case E200_CLOCK_APPLIED: error = NULL; break;
++    case E200_CLOCK_UNSUPPORTED: error = "clock_unsupported"; break;
++    case E200_CLOCK_UNCONFIRMED: error = "clock_unconfirmed"; break;
++    case E200_CLOCK_BUSY: break;
++    }
++done:
++    for (unsigned i = sizeof(locks) / sizeof(*locks); i > 0; --i)
++        if (locks[i - 1] >= 0) close(locks[i - 1]);
++    return error;
++}
++
+ static void request(int fd, char *text)
+ {
+     const char *id = NULL, *error = NULL;
+@@ -346,6 +377,9 @@
+     struct tx_scene scene = {0};
+     enum tx_command command = tx_parse(text, &scene, &id);
+     switch (command) {
++    case TX_CLOCK:
++        error = apply_clock(scene.clock_mode, scene.clock_dac);
++        break;
+     case TX_START:
+         if (job.pid) error = "busy";
+         else if (access(E200_TX_DIRTY, F_OK) == 0) error = "cleanup_unconfirmed";
+@@ -381,8 +415,8 @@
+     int n;
+     if (error) n = snprintf(reply, sizeof(reply), "%c{\"state\":\"%s\"}", code == 'b' ? code : 'c', error);
+     else {
+-        char attenuation[10] = "null", pending[16] = "null", duration[16] = "null", board[256] = "null";
+-        if (command == TX_STATUS) board_status(board, sizeof(board));
++        char attenuation[10] = "null", pending[16] = "null", duration[16] = "null", board[352] = "null";
++        if (command == TX_STATUS || command == TX_CLOCK) board_status(board, sizeof(board));
+         if (!job.scene.continuous) snprintf(duration, sizeof(duration), "%u", job.scene.seconds);
+         if (job.pending_attenuation) snprintf(pending, sizeof(pending), "%u", job.pending_attenuation);
+         if (job.readback) snprintf(attenuation, sizeof(attenuation), "%u", job.scene.attenuation);
+--- a/firmware/board/e200/gnss-web/tx-runner
++++ b/firmware/board/e200/gnss-web/tx-runner
+@@ -23,7 +23,21 @@
+ }
+ clock_ready() {
+     cap=$(devmem 0x43c10008 32) && flags=$(devmem "$clock_flags_addr" 32) && dac=$(devmem "$clock_dac_addr" 32) || return 1
+-    [ "$((cap))" -eq "$((0x434c4b02))" ] && [ "$((flags & 7))" -eq 3 ] && [ "$((dac & 0x20000))" -ne 0 ]
++    [ "$((cap))" -eq "$((0x434c4b02))" ] || return 1
++    if [ "$unified" = 1 ]; then
++        features=$(devmem 0x43c10014 32) || return 1
++        if [ "$((features & 0x20))" -ne 0 ]; then
++            ctl=$(devmem 0x43c100a4 32) || return 1
++            [ "$((dac & 0x30000))" -eq "$((0x20000))" ] || return 1
++            case "$((ctl & 3))" in
++                0) return 0 ;;
++                1) [ "$((flags & 7))" -eq 3 ] && [ "$((ctl & 8))" -ne 0 ]; return $? ;;
++                2) [ "$((flags & 7))" -eq 7 ] && [ "$((ctl & 8))" -ne 0 ]; return $? ;;
++                *) return 1 ;;
++            esac
++        fi
++    fi
++    [ "$((flags & 7))" -eq 3 ] && [ "$((dac & 0x20000))" -ne 0 ]
+ }
+ cleanup() {
+     rc=$?
+--- a/firmware/board/e200/gnss-web/tx.js
++++ b/firmware/board/e200/gnss-web/tx.js
+@@ -5,6 +5,7 @@
+   const route = [];
+   let view = [0, 0, 360, 180], snapshot = null, working = false, error = '', requestSequence = 0;
+   let lastStatus = 0;
++  let clockDraft = null, clockNotice = '';
+   const active = ['accepted', 'running', 'draining', 'stopping'];
+   const labels = {idle: '空闲，未启动发射。', accepted: '配置已接受，等待板端启动。',
+     running: 'FPGA 已确认开始发送。', draining: 'DAC 已排空，等待核对停机。',
+@@ -82,6 +83,9 @@
+   const fpgaLabels = {verified: '位流已核验', wrong_profile: '位流或 ABI 不匹配', not_operating: 'FPGA 未运行', busy: 'FPGA 正被维护工具占用'};
+   const sessionLabels = {idle: '会话空闲', not_idle: '会话未就绪', fault: '会话故障'};
+   const resourceLabels = {free: '空闲', in_use: '当前会话占用', busy: '射频资源被占用', configuration: '射频或系统配置不匹配'};
++  const clockModes = {manual: '手动 DAC', '10mhz': '10 MHz 自动', pps: 'PPS 自动'};
++  const clockErrors = {clock_busy: '板端忙，无法修改时钟。', clock_unsupported: '当前位流不支持时钟配置。',
++    clock_unconfirmed: '未收到写入确认，请查看当前生效模式和 DAC 回读。'};
+   function readiness(r) {
+     const b = Date.now() - lastStatus < 5000 ? r?.board : null;
+     const clock = b?.clock;
+@@ -91,8 +95,12 @@
+       if (!clock) {
+         if (b.fpga === 'verified') blockers.push('时钟状态不可用');
+       } else {
+-        if (clock.reference !== '10mhz') blockers.push('当前固件要求 10 MHz 参考');
+-        if (clock.valid !== true) blockers.push('外部参考无效');
++        if (clock.mode !== 'manual') {
++          const expected = clock.mode === 'pps' ? 'pps' : '10mhz';
++          if (clock.reference !== expected) blockers.push('等待参考模式切换');
++          if (clock.valid !== true) blockers.push(clock.holdover ? '参考丢失，保持 DAC' : '外部参考无效');
++          else if (clockModes[clock.mode] && !clock.locked) blockers.push(clock.limited ? 'DAC 已到自动调节限值' : '晶振频偏尚未稳定');
++        }
+         if (clock.dac == null) blockers.push('DAC 未初始化');
+         if (clock.dac_busy) blockers.push('DAC 正忙');
+       }
+@@ -106,6 +114,21 @@
+     return {b, clock, ready, summary: !b ? (r ? '板端状态不可用或已过期' : '正在读取板端状态…') :
+       running ? labels[r.state] : ready ? '板端就绪' : `暂不可启动：${blockers.join('；')}`};
+   }
++  function renderClock(r, b, clock) {
++    const supported = !!clockModes[clock?.mode];
++    const editable = supported && !working && b.session === 'idle' && b.resources === 'free' &&
++      !active.includes(r.state) && r.cleanup !== 'unconfirmed';
++    const mode = $('tx-clock-mode'), dac = $('tx-clock-dac');
++    $('tx-clock-controls').hidden = !supported;
++    mode.disabled = dac.disabled = $('tx-clock-apply').disabled = !editable;
++    if (supported && !clockDraft) mode.value = clock.mode;
++    if (!clockDraft && clock?.dac != null) dac.value = clock.dac;
++    $('tx-clock-input').hidden = mode.value !== 'manual';
++    const tracking = clock?.holdover ? '保持' : clock?.locked && clock.valid ? '已锁定' :
++      clock?.limited ? '达到限值' : clock?.valid && clock.reference === clock.mode ? '校准中' : '等待参考';
++    $('tx-clock-report').textContent = supported ? `当前：${clockModes[clock.mode]}` +
++      (clock.mode === 'manual' ? '' : ` · ${tracking}`) + (clockNotice ? `。${clockNotice}` : '') : '';
++  }
+   function renderBoard(r) {
+     const {b, clock, ready, summary} = readiness(r);
+     const headline = $('tx-board-summary');
+@@ -117,8 +140,24 @@
+       (clock.dac_busy ? ' · 忙' : '') : '—';
+     $('tx-board-fpga').textContent = b ? [fpgaLabels[b.fpga] || '状态不可用', sessionLabels[b.session]].filter(Boolean).join(' · ') : '—';
+     $('tx-board-resources').textContent = b ? resourceLabels[b.resources] || '状态不可用' : '—';
++    renderClock(r, b, clock);
+     return ready;
+   }
++  $('tx-clock-mode').onchange = () => { clockDraft = $('tx-clock-mode').value; clockNotice = ''; render(); };
++  $('tx-clock-dac').oninput = () => { clockDraft = $('tx-clock-mode').value; clockNotice = ''; };
++  $('tx-clock-apply').onclick = async () => {
++    const {b, clock} = readiness(snapshot);
++    if (!b || !clockModes[clock?.mode] || working || $('tx-clock-apply').disabled) return;
++    const mode = $('tx-clock-mode').value, dac = $('tx-clock-dac');
++    if (!clockModes[mode] || (mode === 'manual' && !dac.reportValidity())) return;
++    working = true; ++requestSequence; clockNotice = ''; render();
++    try {
++      const {ok, data} = await command(mode === 'manual' ? `clock,manual,${dac.valueAsNumber}` : `clock,${mode}`);
++      if (ok) { clockDraft = null; clockNotice = '板端已确认配置。'; }
++      else clockNotice = clockErrors[data.state] || '板端拒绝配置。';
++    } catch { clockNotice = '未收到回执，请查看板端回读。'; }
++    finally { working = false; lastStatus = 0; render(); await refresh(); }
++  };
+   function render() {
+     const r = snapshot;
+     const ready = renderBoard(r);

@@ -1,0 +1,134 @@
+#!/bin/sh
+# Only invoked through the supervisor, with a cancellation pipe on stdin.
+set -eu
+kit=/usr/lib/e200-gnss-web
+radio=/sys/firmware/devicetree/base/amba_pl/axi_ad9361@43c00000/status
+spi=/sys/bus/spi/devices/spi0.0
+config=/sys/kernel/config
+spi_overlay=$config/device-tree/overlays/e200-web-spi
+nav_overlay=$config/device-tree/overlays/e200-web-nav
+mounted=0 spi_added=0 nav_added=0 module_added=0 radio_started=0
+scratch=
+unified=0
+nav_status_addr=0x43c60008
+
+preflight_failed() { echo 'E200 WEB PREFLIGHT'; exit 2; }
+radio_absent() { [ ! -e "$spi" ] && [ ! -e /sys/module/spidev ] && [ ! -e /dev/spidev0.0 ]; }
+idle() {
+    status=$("$kit/gnss-ps-diag" status-v4) || return 1
+    case "$status" in 'E200 v4 STATUS: state=IDLE pending=0 committed=0 sample=0 iq=00000000 clipped=0') return 0 ;; esac
+    return 1
+}
+cleanup() {
+    rc=$?
+    trap - EXIT
+    trap '' HUP INT TERM
+    ok=1
+    if [ "$radio_started" = 1 ]; then
+        # A quiet RF readback alone is not enough; check the mailbox and PA gate.
+        if [ -n "$scratch" ] && grep -Fxq 'E200 WEB QUIET' "$scratch" && idle; then
+            attempts=0
+            while :; do
+                nav=$(devmem "$nav_status_addr" 32) || { ok=0; break; }
+                [ "$((nav & 0xffff044f))" -ne "$((0x4e540040))" ] || break
+                attempts=$((attempts + 1))
+                [ "$attempts" -lt 20 ] || { ok=0; break; }
+                sleep .05
+            done
+        else
+            ok=0
+        fi
+        if [ "$ok" = 0 ]; then
+            # Best-effort hardware reset; no claim of verified quiet in this case.
+            if printf '%s\n' "$reset_gpio" > /sys/class/gpio/export; then
+                printf '%s\n' low > "/sys/class/gpio/gpio$reset_gpio/direction" || :
+                sleep .03
+                printf '%s\n' in > "/sys/class/gpio/gpio$reset_gpio/direction" || :
+                printf '%s\n' "$reset_gpio" > /sys/class/gpio/unexport || :
+            fi
+        fi
+    fi
+    [ "$nav_added" = 0 ] || rmdir "$nav_overlay" || ok=0
+    [ "$spi_added" = 0 ] || rmdir "$spi_overlay" || ok=0
+    [ "$module_added" = 0 ] || rmmod spidev || ok=0
+    [ "$mounted" = 0 ] || umount "$config" || ok=0
+    radio_absent || ok=0
+    if [ -n "$scratch" ]; then rm -f "$scratch" || ok=0; fi
+    if [ "$ok" = 1 ] && [ "$radio_started" = 0 ]; then preflight_failed; fi
+    [ "$ok" = 1 ] || exit 1
+    echo 'E200 WEB CLEAN'
+    exit "$rc"
+}
+
+# This image uses a separate opt-in for the shielded 12-lane fixture.
+[ "$#" -ge 5 ] && [ "$#" -le 50 ] && [ "$((($# - 2) % 3))" -eq 0 ] || preflight_failed
+umask 077
+floor=$(cat /etc/e200-gnss-web12-shielded-floor.conf) || preflight_failed
+case "$floor:$2" in [3-8][0-9][0-9][0-9][0-9]:[3-8][0-9][0-9][0-9][0-9]) ;; *) preflight_failed ;; esac
+[ "$floor" -le 89750 ] && [ "$2" -le 89750 ] && [ "$((floor % 250))" -eq 0 ] && [ "$(($2 % 250))" -eq 0 ] || preflight_failed
+[ "$2" -ge "$floor" ] || preflight_failed
+export E200_NAV_RF_SHIELDED=yes
+exec 7>/run/e200-lvds-session.lock || preflight_failed
+# A concurrent clock command releases this lock before its DAC readback.
+for attempt in 1 2 3 4 5; do
+    if flock -n 7; then break; fi
+    [ "$attempt" -lt 5 ] || preflight_failed
+    sleep .01
+done
+exec 9>/run/e200-lvds.lock || preflight_failed
+flock -sn 9 || preflight_failed
+[ "$(uname -r)" = 5.15.0-xilinx ] &&
+    [ "$(cat /sys/class/fpga_manager/fpga0/state)" = operating ] &&
+    [ "$(tr -d '\000' < "$radio")" = disabled ] &&
+    [ "$(readlink -f /sys/class/spi_master/spi0/device/of_node)" = /sys/firmware/devicetree/base/axi/spi@e0006000 ] &&
+    radio_absent || preflight_failed
+profile=$("$kit/gnss-ps-diag" check-nav-profile) || preflight_failed
+case "$profile" in
+    'A/B navigation shell verified: 0x474e010c, capacity=12')
+        unified=1
+        nav_status_addr=0x43c10048 ;;
+    'A/B navigation shell verified: 0x474e000c, capacity=12') ;;
+    *) preflight_failed ;;
+esac
+idle || preflight_failed
+reset_gpio=
+for chip in /sys/class/gpio/gpiochip*; do
+    if [ "$(cat "$chip/label")" = zynq_gpio ] && [ "$(cat "$chip/ngpio")" = 118 ]; then
+        reset_gpio=$(($(cat "$chip/base") + 68))
+        break
+    fi
+done
+[ -n "$reset_gpio" ] && [ ! -e "/sys/class/gpio/gpio$reset_gpio" ] || preflight_failed
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+if ! awk '$2=="/sys/kernel/config" && $3=="configfs" { ok=1 } END { exit !ok }' /proc/mounts; then
+    mount -t configfs none "$config"
+    mounted=1
+fi
+mkdir "$spi_overlay"
+spi_added=1
+cat "$kit/ad9361-tx-bench.dtbo" > "$spi_overlay/dtbo"
+grep -qx applied "$spi_overlay/status"
+[ ! -e "$spi/driver" ]
+insmod "$kit/spidev.ko"
+module_added=1
+printf '%s\n' spidev > "$spi/driver_override"
+printf '%s\n' spi0.0 > /sys/bus/spi/drivers/spidev/bind
+[ -c /dev/spidev0.0 ]
+if [ "$unified" = 0 ]; then
+    mkdir "$nav_overlay"
+    nav_added=1
+    cat "$kit/gnss-nav-tx.dtbo" > "$nav_overlay/dtbo"
+    grep -qx applied "$nav_overlay/status"
+fi
+scratch=$(mktemp /run/e200-gnss-tx/radio.XXXXXX)
+radio_started=1
+exec 8<&0
+# tee preserves live events. Use a short completion marker to carry the child
+# exit status; do not append errors from other commands to the control stream.
+{ code=0; "$kit/e200-lvds-check" --web-tx "$@" 2>&1 || code=$?; printf 'RADIO_EXIT=%s\n' "$code"; } <&8 | tee "$scratch"
+case "$(tail -n 1 "$scratch")" in
+    RADIO_EXIT=0) exit 0 ;;
+    RADIO_EXIT=2) radio_started=0; exit 2 ;; # no AD9361 init for this exit code
+    *) exit 1 ;;
+esac

@@ -15,13 +15,14 @@ typedef struct {
     gnss_gps_time navigation_epoch;unsigned first_page;
     gnss_lnav_options navigation;
     gnss_atmosphere atmosphere; /* zero selects the vacuum reference */
+    unsigned continuous; /* duration_ms defines the initial scene/route, not a playback limit */
 } gnss_scene_config;
 typedef struct {
     unsigned channels;uint64_t sample_count;
-    int32_t svid[8];double initial_elevation_rad[8];
-    gnss_ephemeris ephemerides[8];
-    gnss_gps_time navigation_start[8],navigation_end[8];
-    unsigned first_page[8];
+    int32_t svid[12];double initial_elevation_rad[12];
+    gnss_ephemeris ephemerides[12];
+    gnss_gps_time navigation_start[12],navigation_end[12];
+    unsigned first_page[12];
 } gnss_scene_info;
 typedef struct {
     int32_t svid;gnss_range_result range;gnss_lnav_sample phase;
@@ -31,7 +32,7 @@ typedef struct {
 } gnss_channel_epoch;
 typedef struct {
     uint64_t sample;gnss_gps_time receive_time;unsigned channels;
-    gnss_channel_epoch channel[8];
+    gnss_channel_epoch channel[12];
 } gnss_scene_epoch;
 typedef struct { uint64_t sample,bit_index;int8_t sign; } gnss_symbol_event;
 /* Fixed GPS channels, closest healthy valid quantized CEI per PRN (equal
@@ -43,7 +44,9 @@ typedef struct { uint64_t sample,bit_index;int8_t sign; } gnss_symbol_event;
 int gnss_scene_open(const gnss_rinex_table *table,const gnss_page_bank *pages,
     const gnss_scene_config *config,gnss_scene **out,gnss_error *error);
 /* Waypoints in ECEF meters at increasing times, with zero speed and
- * acceleration at each waypoint. Before/after the moves, hold the endpoints. */
+ * acceleration at each waypoint. Before/after the moves, hold the endpoints.
+ * A continuous route may extend beyond duration_ms if its ephemerides
+ * cover the route through arrival at the final waypoint. */
 #define GNSS_SCENE_MAX_WAYPOINTS 16u
 typedef struct { double time_s, position_m[3]; } gnss_scene_waypoint;
 int gnss_scene_open_track(const gnss_rinex_table *table,const gnss_page_bank *pages,

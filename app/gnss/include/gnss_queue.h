@@ -15,11 +15,12 @@ typedef struct {
 typedef struct {
     uint64_t sample;
     uint32_t generation;
-    uint8_t mask,silent;
+    uint16_t mask;
+    uint8_t silent;
     int fault;
-    uint8_t svid[8];
-    int8_t sign[8];
-    gnss_numeric channel[8];
+    uint8_t svid[GNSS_WIRE_CHANNELS];
+    int8_t sign[GNSS_WIRE_CHANNELS];
+    gnss_numeric channel[GNSS_WIRE_CHANNELS];
 } gnss_queue_sample;
 /* Single-owner software consumer, eight pending frames plus one active frame.
  * Create/reset starts silent at the next output sample. INIT may be in the

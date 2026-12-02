@@ -35,6 +35,11 @@ __pycache__/
 .Xil/
 /xelab.log
 /xelab.pb
-/docs/e200-gps-6144-handoff-2026-11-28.md
 *.asv
 matlab_crash_dump.*
+
+# Detailed project notes remain local; the public overview is the root README.
+/docs/
+/firmware/README.md
+/firmware/**/README.md
+/tools/**/README.md

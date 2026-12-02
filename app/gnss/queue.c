@@ -7,9 +7,10 @@ struct gnss_queue {
     uint32_t generation,rate;
     unsigned state,head,count,admitted,event_index,sealed;
     int fault;
-    uint8_t mask,svid[8];
-    int8_t sign[8];
-    gnss_numeric value[8];
+    uint16_t mask;
+    uint8_t svid[GNSS_WIRE_CHANNELS];
+    int8_t sign[GNSS_WIRE_CHANNELS];
+    gnss_numeric value[GNSS_WIRE_CHANNELS];
     gnss_wire_frame active,pending[GNSS_QUEUE_DEPTH];
 };
 int gnss_queue_create(uint64_t first,gnss_queue **out,gnss_error *error)
@@ -45,9 +46,9 @@ static int push(gnss_queue *q,const uint8_t *bytes,size_t length,int final,gnss_
         if(f.kind!=GNSS_FRAME_UPDATE || f.generation!=q->generation || f.sample_rate_hz!=q->rate
            || f.apply_sample!=q->tail_end)
             return gnss_fail(error,GNSS_E_FORMAT,0,"Frame sequence/generation/rate mismatch");
-        uint8_t mask=0;
+        uint16_t mask=0;
         for(unsigned k=0;k<f.channel_count;++k) {
-            unsigned slot=f.channel[k].slot;mask|=(uint8_t)(1u<<slot);
+            unsigned slot=f.channel[k].slot;mask|=(uint16_t)(1u<<slot);
             if(q->svid[slot]!=f.channel[k].svid)
                 return gnss_fail(error,GNSS_E_FORMAT,0,"UPDATE changed channel mapping");
         }
@@ -58,7 +59,7 @@ static int push(gnss_queue *q,const uint8_t *bytes,size_t length,int final,gnss_
     if(!q->admitted) {
         q->generation=f.generation;q->rate=f.sample_rate_hz;
         for(unsigned k=0;k<f.channel_count;++k) {
-            unsigned slot=f.channel[k].slot;q->mask|=(uint8_t)(1u<<slot);q->svid[slot]=f.channel[k].svid;
+            unsigned slot=f.channel[k].slot;q->mask|=(uint16_t)(1u<<slot);q->svid[slot]=f.channel[k].svid;
         }
         q->admitted=1;
     }
@@ -107,8 +108,8 @@ int gnss_queue_tick(gnss_queue *q,gnss_queue_sample *out,gnss_error *error)
     while(q->event_index<q->active.event_count && q->active.event[q->event_index].sample==q->sample) {
         const gnss_wire_event *v=&q->active.event[q->event_index++];q->sign[v->slot]=v->sign;
     }
-    gnss_numeric next[8];memcpy(next,q->value,sizeof(next));
-    for(unsigned slot=0;slot<8;++slot) if(q->mask&(1u<<slot)) {
+    gnss_numeric next[GNSS_WIRE_CHANNELS];memcpy(next,q->value,sizeof(next));
+    for(unsigned slot=0;slot<GNSS_WIRE_CHANNELS;++slot) if(q->mask&(1u<<slot)) {
         int rc=gnss_numeric_tick(&next[slot],error);if(rc) return silence(q,out,rc,error);
     }
     gnss_queue_sample result={.sample=q->sample,.generation=q->generation,.mask=q->mask};

@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include <fcntl.h>
 #include <grp.h>
+#include <inttypes.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdbool.h>
@@ -43,6 +44,7 @@ static struct {
     uint32_t pending_attenuation;
     int64_t attenuation_deadline;
     bool long_line, readback, armed, drained, quiet, clean, preflight, fault, cancel, timed_out, nav_expired;
+    bool track_coverage;
     const char *state, *cleanup, *reason;
 } job = {.cancel_fd=-1, .events=-1, .state="idle", .cleanup="not_started", .reason="none"};
 static volatile sig_atomic_t shutting_down;
@@ -123,6 +125,10 @@ static void event(const char *line)
     } else if (!strcmp(line, "CLEAN")) {
         if (!job.quiet || job.clean || job.preflight) job.fault = true;
         else job.clean = true;
+    } else if (!strcmp(line, "TRACK_COVERAGE")) {
+        if (!job.scene.auto_track || job.preflight || job.readback || job.armed || job.quiet || job.track_coverage)
+            job.fault = true;
+        else job.track_coverage = true;
     } else if (!strcmp(line, "PREFLIGHT")) {
         if (job.preflight || job.readback || job.armed || job.quiet) job.fault = true;
         else job.preflight = true;
@@ -187,7 +193,7 @@ static void reap(void)
         job.state = "done";
     } else {
         job.state = "failed";
-        job.reason = no_tx ? "preflight" : "runner_failed";
+        job.reason = no_tx ? (job.track_coverage ? "track_coverage" : "preflight") : "runner_failed";
     }
 }
 
@@ -209,7 +215,8 @@ static int launch(const struct tx_scene *scene)
         snprintf(coordinates[i][2], 32, "%.17g", scene->point[i].height);
         for (unsigned k = 0; k < 3; ++k) args[3 + 3 * i + k] = coordinates[i][k];
     }
-    snprintf(seconds, sizeof(seconds), "%u", scene->seconds);
+    if (scene->auto_track) strcpy(seconds, "auto");
+    else snprintf(seconds, sizeof(seconds), "%u", scene->seconds);
     snprintf(attenuation, sizeof(attenuation), "%u", scene->attenuation);
     pid_t pid = fork();
     if (pid < 0) {
@@ -277,7 +284,8 @@ static void request(int fd, char *text)
     unsigned floor = 0;
     bool enabled = link_floor(&floor);
     struct tx_scene scene = {0};
-    switch (tx_parse(text, &scene, &id)) {
+    enum tx_command command = tx_parse(text, &scene, &id);
+    switch (command) {
     case TX_START:
         if (job.pid) error = "busy";
         else if (access(E200_TX_DIRTY, F_OK) == 0) error = "cleanup_unconfirmed";

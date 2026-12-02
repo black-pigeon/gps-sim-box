@@ -1,9 +1,11 @@
 #define _POSIX_C_SOURCE 200809L
+#include <errno.h>
 #include <fcntl.h>
 #include <glob.h>
 #include <inttypes.h>
 #include <linux/gpio.h>
 #include <poll.h>
+#include <stdlib.h>
 #include <sys/ioctl.h>
 #include <signal.h>
 #include <stdio.h>
@@ -18,10 +20,12 @@
 #include "e200_v3_protocol.h"
 #include "gnss_queue.h"
 #include "e200_stats.h"
+#include "e200_ab_profile.h"
+#include "e200_unified_regs.h"
 
 enum { MAP_SIZE=65536, RATE=7680000, LOW_WATER=2, HIGH_WATER=6 };
-struct endpoint { int fd; volatile uint32_t *regs; };
-struct mailbox { struct endpoint tx,rx; uint32_t seq,abi; int uncertain; };
+struct endpoint { int fd; volatile uint32_t *regs; void *mapping; };
+struct mailbox { struct endpoint tx,rx,unified; uint32_t seq,abi; int uncertain; };
 static volatile sig_atomic_t stopped;
 
 static int fail(gnss_error *error,int code,const char *message)
@@ -45,7 +49,7 @@ static int read_map(const char *entry,const char *field,uint64_t expected)
     return ok;
 }
 
-static int open_endpoint(struct endpoint *ep,const char *name,uint64_t addr,int writable)
+static int open_endpoint_access(struct endpoint *ep,const char *name,uint64_t addr,int writable,int exclusive)
 {
     glob_t entries={0};
     int ok=0;
@@ -65,10 +69,11 @@ static int open_endpoint(struct endpoint *ep,const char *name,uint64_t addr,int 
             if(!read_map(entry,"addr",addr) || !read_map(entry,"size",MAP_SIZE) || !read_map(entry,"offset",0)) break;
             if(snprintf(device,sizeof(device),"/dev/%s",strrchr(entry,'/')+1)>=(int)sizeof(device)) break;
             ep->fd=open(device,(writable?O_RDWR:O_RDONLY)|O_CLOEXEC);
-            if(ep->fd<0 || (writable && flock(ep->fd,LOCK_EX|LOCK_NB))) break;
+            if(ep->fd<0 || (exclusive && flock(ep->fd,LOCK_EX|LOCK_NB))) break;
             void *map=mmap(NULL,MAP_SIZE,PROT_READ|(writable?PROT_WRITE:0),MAP_SHARED,ep->fd,0);
             if(map==MAP_FAILED) break;
             ep->regs=map;
+            ep->mapping=map;
             ok=1;
             break;
         }
@@ -77,9 +82,14 @@ static int open_endpoint(struct endpoint *ep,const char *name,uint64_t addr,int 
     return ok;
 }
 
+static int open_endpoint(struct endpoint *ep,const char *name,uint64_t addr,int writable)
+{
+    return open_endpoint_access(ep,name,addr,writable,writable);
+}
+
 static void close_endpoint(struct endpoint *ep)
 {
-    if(ep->regs) munmap((void *)ep->regs,MAP_SIZE);
+    if(ep->mapping) munmap(ep->mapping,MAP_SIZE);
     if(ep->fd>=0) close(ep->fd);
 }
 
@@ -128,9 +138,125 @@ static int has_shell(uint32_t expected)
     globfree(&chips);
     return matched;
 }
+static int unified_id(const struct endpoint *ep)
+{
+    /* The ID offset is safe on both legacy and unified shells. Only a
+     * positive ID match allows access to any of the newer offsets. */
+    return ep->regs[E200_REGS_ID/4]==E200_REGS_SHELL_ID &&
+           ep->regs[E200_REGS_VERSION/4]==E200_REGS_ABI &&
+           ep->regs[E200_REGS_CLOCK_PROFILE/4]==E200_REGS_CLOCK_CAP &&
+           (ep->regs[E200_REGS_FEATURES/4]&E200_REGS_CAPS)==E200_REGS_CAPS;
+}
+
+static int has_unified_shell(void)
+{
+    struct endpoint ep={.fd=-1};
+    int ok=open_endpoint(&ep,"e200-gnss-regs",E200_REGS_BASE,0) && unified_id(&ep);
+    close_endpoint(&ep);
+    return ok;
+}
+
+enum e200_web_probe e200_web_read_registers(struct e200_web_registers *out)
+{
+    struct endpoint ep={.fd=-1};
+    enum e200_web_probe result=E200_WEB_NO_MAP;
+    if (open_endpoint(&ep,"e200-gnss-regs",E200_REGS_BASE,0)) {
+        result=E200_WEB_BAD_PROFILE;
+        if (unified_id(&ep)) {
+            out->session=ep.regs[E200_REGS_SESSION_STATUS/4];
+            out->features=ep.regs[E200_REGS_FEATURES/4];
+            result=E200_WEB_CHANGING;
+            /* Bracket the live cycle count with the flags (including the window sequence).
+             * Verify the count and DAC again without writing the shared snapshot latch. */
+            for (unsigned i=0;i<4;++i) {
+                uint32_t flags=ep.regs[E200_REGS_CLOCK_FLAGS/4];
+                uint32_t cycles=ep.regs[E200_REGS_CLOCK_CYCLES/4];
+                uint32_t dac=ep.regs[E200_REGS_CLOCK_DAC/4];
+                uint32_t control=(out->features & E200_REGS_CLOCK_CONTROL) ?
+                    ep.regs[E200_REGS_CLOCK_MODE_STATUS/4] : 0;
+                if (cycles!=ep.regs[E200_REGS_CLOCK_CYCLES/4] ||
+                    dac!=ep.regs[E200_REGS_CLOCK_DAC/4] || flags!=ep.regs[E200_REGS_CLOCK_FLAGS/4])
+                    continue;
+                out->flags=flags;
+                out->cycles=cycles;
+                out->dac=dac;
+                out->clock_control=control;
+                result=E200_WEB_VERIFIED;
+                break;
+            }
+        }
+    }
+    close_endpoint(&ep);
+    return result;
+}
+
+enum e200_clock_apply e200_web_configure_clock(unsigned mode, unsigned code,
+    const char *session_lock, const char *tx_dirty)
+{
+    struct endpoint ep={.fd=-1};
+    int lock = -1;
+    enum e200_clock_apply result=E200_CLOCK_UNSUPPORTED;
+    if (mode>2 || code>65535) return result;
+    if (!open_endpoint_access(&ep,"e200-gnss-regs",E200_REGS_BASE,1,0)) {
+        result=E200_CLOCK_BUSY;
+        goto done;
+    }
+    if (!unified_id(&ep) || !(ep.regs[E200_REGS_FEATURES/4]&E200_REGS_CLOCK_CONTROL)) goto done;
+    result=E200_CLOCK_BUSY;
+    lock = open(session_lock, O_RDONLY | O_CREAT | O_CLOEXEC, 0600);
+    if (lock < 0 || flock(lock, LOCK_EX | LOCK_NB) ||
+        access(tx_dirty, F_OK) == 0 || errno != ENOENT || flock(ep.fd, LOCK_EX | LOCK_NB)) goto done;
+    if ((ep.regs[E200_REGS_SESSION_STATUS/4]&0xffff044fu)!=0x4e540040u) goto done;
+    uint32_t status=ep.regs[E200_REGS_CLOCK_MODE_STATUS/4];
+    if ((ep.regs[E200_REGS_CLOCK_MODE/4]^status)&4u) goto done;
+    const uint32_t command=(code<<16)|((status^4u)&4u)|mode;
+    ep.regs[E200_REGS_CLOCK_MODE/4]=command;
+    mmio_sync();
+    /* The command is now issued. TX does not wait for the controller or DAC. */
+    (void)flock(ep.fd, LOCK_UN);
+    close(lock);
+    lock = -1;
+    result=E200_CLOCK_UNCONFIRMED;
+    for (unsigned i=0;i<20;++i) {
+        status=ep.regs[E200_REGS_CLOCK_MODE_STATUS/4];
+        if ((status&7u)==(command&7u) &&
+            (mode || (ep.regs[E200_REGS_CLOCK_DAC/4]&0x3ffffu)==(0x20000u|code))) {
+            result=E200_CLOCK_APPLIED;
+            break;
+        }
+        nanosleep(&(struct timespec){.tv_nsec=1000000},NULL);
+    }
+done:
+    close_endpoint(&ep);
+    if (lock >= 0) close(lock);
+    return result;
+}
+
+static void view_endpoint(struct endpoint *ep,const struct endpoint *owner,unsigned offset)
+{
+    ep->regs=owner->regs+offset/4;
+}
+
+uint32_t gnss_e200_ab_nav_shell(void)
+{
+    if(has_unified_shell()) return E200_REGS_SHELL_ID;
+    if(has_shell(UINT32_C(0x474e000c))) return UINT32_C(0x474e000c);
+    if(has_shell(UINT32_C(0x474e000a))) return UINT32_C(0x474e000a);
+    return 0;
+}
+unsigned gnss_e200_ab_nav_capacity(void)
+{
+    return gnss_e200_ab_nav_shell()&0xffu;
+}
 int gnss_e200_v4_nav_profile(gnss_error *error)
 {
-    return has_shell(UINT32_C(0x474e0002))?0:fail(error,GNSS_E_FORMAT,"Navigation TX requires shell 0x474e0002");
+#ifdef E200_WEB12
+    return gnss_e200_ab_nav_capacity() ? 0 : fail(error,GNSS_E_FORMAT,
+        "A/B navigation requires a supported GPIO or unified register shell");
+#else
+    return has_shell(UINT32_C(0x474e0002))?0:fail(error,GNSS_E_FORMAT,
+        "Navigation TX requires shell 0x474e0002");
+#endif
 }
 int gnss_e200_v4_digital_profile(gnss_error *error)
 {
@@ -289,7 +415,14 @@ static int snapshot(struct mailbox *m,unsigned select,unsigned *state,unsigned *
 
 static int open_mailbox(struct mailbox *m,gnss_e200_digital_result *digital,gnss_error *e)
 {
-    if(!open_endpoint(&m->tx,"gnss-mailbox-tx",UINT64_C(0x43c20000),1) ||
+    if(has_unified_shell()) {
+        if(m->abi!=E200_V4_ABI || digital)
+            return fail(e,GNSS_E_FORMAT,"Unified register shell supports the v4 mailbox only");
+        if(!open_endpoint(&m->unified,"e200-gnss-regs",E200_REGS_BASE,1) || !unified_id(&m->unified))
+            return fail(e,GNSS_E_IO,"Cannot open exclusive E200 unified registers");
+        view_endpoint(&m->tx,&m->unified,E200_REGS_MAILBOX_TX);
+        view_endpoint(&m->rx,&m->unified,E200_REGS_MAILBOX_RX);
+    } else if(!open_endpoint(&m->tx,"gnss-mailbox-tx",UINT64_C(0x43c20000),1) ||
        !open_endpoint(&m->rx,"gnss-mailbox-rx",UINT64_C(0x43c30000),0)) {
         if(digital) digital->blocked=E200_DIGITAL_MAILBOX_UNAVAILABLE;
         return fail(e,GNSS_E_IO,"Cannot open exclusive E200 UIO mailbox (check firmware, permissions and owner)");
@@ -343,7 +476,7 @@ static int reject_corrupt_frame(struct mailbox *m,gnss_ps_stream *stream,gnss_er
 
 int gnss_e200_v4_status(gnss_error *e)
 {
-    struct mailbox m={.tx={.fd=-1},.rx={.fd=-1},.abi=E200_V4_ABI};
+    struct mailbox m={.tx={.fd=-1},.rx={.fd=-1},.unified={.fd=-1},.abi=E200_V4_ABI};
     static const char *const names[]={"IDLE","RUN","DONE","FAULT"};
     unsigned state=0,pending=0;
     uint32_t commits=0,lo=0,hi=0,iq=0,clips=0;
@@ -365,6 +498,7 @@ int gnss_e200_v4_status(gnss_error *e)
     }
     close_endpoint(&m.rx);
     close_endpoint(&m.tx);
+    close_endpoint(&m.unified);
     return rc;
 }
 
@@ -391,9 +525,9 @@ static int submit_traced(void *opaque,const uint8_t *bytes,size_t size,int final
 
 static int run(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,uint32_t abi,int diagnostic,
     int starve,int crc_probe,FILE *trace_file,int navigation,FILE *iq_trace,
-    gnss_e200_digital_result *digital,int stop_fd,gnss_error *e)
+    gnss_e200_digital_result *digital,int stop_fd,int (*control_poll)(void *),void *context,gnss_error *e)
 {
-    struct mailbox m={.tx={.fd=-1},.rx={.fd=-1},.abi=abi};
+    struct mailbox m={.tx={.fd=-1},.rx={.fd=-1},.unified={.fd=-1},.abi=abi};
     struct endpoint nav={.fd=-1};
     struct e200_nav_transport nav_transport={&nav,nav_status,nav_arm,nav_clock,nav_pause};
     struct trace_endpoints capture={.control={.fd=-1},.data={.fd=-1}};
@@ -419,6 +553,14 @@ static int run(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,ui
     if(rc) return rc;
     if(!channels || channels>GNSS_WIRE_CHANNELS || scene_info.channels!=channels)
         return fail(e,GNSS_E_RANGE,"Scene does not contain the requested number of GPS channels");
+#ifdef E200_WEB12
+    if(navigation) {
+        const double gain=stop_fd>=0 ? .04*sqrt(8.0/12.0) : e200_ab_gain(getenv("E200_AB_GAIN_MODE"),channels);
+        if(!gain || (stop_fd<0 && duration_ms!=120000) || channels>gnss_e200_ab_nav_capacity())
+            return fail(e,GNSS_E_RANGE,"A/B requires a supported 120-second lane/gain profile");
+        for(unsigned i=0;i<channels;++i) cfg.wire.amplitudes[i]=gain;
+    } else
+#endif
     if(v4) for(unsigned i=0;i<channels;++i) cfg.wire.amplitudes[i]=.1;
     if(iq_trace && (!navigation || !trace_file || duration_ms!=1))
         return fail(e,GNSS_E_ARGUMENT,"Navigation capture requires duration_ms=1 and both trace files");
@@ -432,15 +574,20 @@ static int run(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,ui
     }
     rc=open_mailbox(&m,digital,e);
     if(!rc && navigation) {
-        if(!open_endpoint(&nav,"gnss-nav-tx",UINT64_C(0x43c60000),1))
+        if(m.unified.regs) view_endpoint(&nav,&m.unified,E200_REGS_SESSION);
+        else if(!open_endpoint(&nav,"gnss-nav-tx",UINT64_C(0x43c60000),1))
             rc=fail(e,GNSS_E_IO,"Cannot open exclusive navigation TX UIO (check profile overlay)");
-        else {
+        if(!rc) {
             rc=gnss_e200_nav_disarm(&nav_transport,e);
             nav_owned=!rc;
         }
     }
     if(!rc && iq_trace) {
-        if(!open_endpoint(&capture.control,"gnss-nav-trace-control",UINT64_C(0x43c70000),1) ||
+        if(m.unified.regs) {
+            view_endpoint(&capture.control,&m.unified,E200_REGS_TRACE_CONTROL);
+            view_endpoint(&capture.data,&m.unified,E200_REGS_TRACE_DATA);
+            capture_owned=1;
+        } else if(!open_endpoint(&capture.control,"gnss-nav-trace-control",UINT64_C(0x43c70000),1) ||
            !open_endpoint(&capture.data,"gnss-nav-trace-data",UINT64_C(0x43c80000),0))
             rc=fail(e,GNSS_E_IO,"Cannot open navigation trace UIO (check profile overlay)");
         else capture_owned=1;
@@ -497,7 +644,8 @@ static int run(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,ui
     }
     for(;;) {
         int64_t now=monotonic_ms();
-        if(stopped || gnss_e200_tx_cancelled(stop_fd) || now<0 || now-start>(int64_t)duration_ms+5000) {
+        if(stopped || now<0 || (duration_ms && now-start>(int64_t)duration_ms+5000) ||
+            (control_poll ? control_poll(context) : gnss_e200_tx_cancelled(stop_fd))) {
             rc=fail(e,GNSS_E_IO,"E200 run stopped or exceeded deadline");goto end;
         }
         if(diagnostic) {
@@ -644,51 +792,59 @@ end:
     close_endpoint(&nav);
     close_endpoint(&m.rx);
     close_endpoint(&m.tx);
+    close_endpoint(&m.unified);
     return rc;
 }
 
 int gnss_e200_v3_run(const gnss_scene *scene,uint32_t duration_ms,gnss_error *e)
 {
-    return run(scene,duration_ms,1,E200_ABI,0,0,0,NULL,0,NULL,NULL,-1,e);
+    return run(scene,duration_ms,1,E200_ABI,0,0,0,NULL,0,NULL,NULL,-1,NULL,NULL,e);
 }
 
 int gnss_e200_v4_run(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,gnss_error *e)
 {
-    return run(scene,duration_ms,channels,E200_V4_ABI,0,0,0,NULL,0,NULL,NULL,-1,e);
+    return run(scene,duration_ms,channels,E200_V4_ABI,0,0,0,NULL,0,NULL,NULL,-1,NULL,NULL,e);
 }
 
 int gnss_e200_v4_diagnose(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,int starve,int crc_probe,gnss_error *e)
 {
-    return run(scene,duration_ms,channels,E200_V4_ABI,1,starve,crc_probe,NULL,0,NULL,NULL,-1,e);
+    return run(scene,duration_ms,channels,E200_V4_ABI,1,starve,crc_probe,NULL,0,NULL,NULL,-1,NULL,NULL,e);
 }
 
 int gnss_e200_v4_trace(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,FILE *trace,gnss_error *e)
 {
     if(!trace) return fail(e,GNSS_E_ARGUMENT,"Missing GPS1 frame trace file");
-    return run(scene,duration_ms,channels,E200_V4_ABI,1,0,0,trace,0,NULL,NULL,-1,e);
+    return run(scene,duration_ms,channels,E200_V4_ABI,1,0,0,trace,0,NULL,NULL,-1,NULL,NULL,e);
 }
 
 int gnss_e200_v4_nav_run(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,gnss_error *e)
 {
-    return run(scene,duration_ms,channels,E200_V4_ABI,1,0,0,NULL,1,NULL,NULL,-1,e);
+    return run(scene,duration_ms,channels,E200_V4_ABI,1,0,0,NULL,1,NULL,NULL,-1,NULL,NULL,e);
 }
 
 int gnss_e200_v4_web_tx_run(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,int cancel_fd,gnss_error *e)
 {
     if(cancel_fd<0) return fail(e,GNSS_E_ARGUMENT,"Missing TX cancellation pipe");
-    return run(scene,duration_ms,channels,E200_V4_ABI,1,0,0,NULL,1,NULL,NULL,cancel_fd,e);
+    return run(scene,duration_ms,channels,E200_V4_ABI,1,0,0,NULL,1,NULL,NULL,cancel_fd,NULL,NULL,e);
+}
+
+int gnss_e200_v4_web_tx_controlled(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,
+    int cancel_fd,int (*control_poll)(void *),void *context,gnss_error *e)
+{
+    if(cancel_fd<0 || !control_poll) return fail(e,GNSS_E_ARGUMENT,"Missing web TX controls");
+    return run(scene,duration_ms,channels,E200_V4_ABI,1,0,0,NULL,1,NULL,NULL,cancel_fd,control_poll,context,e);
 }
 
 int gnss_e200_v4_nav_trace(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,FILE *trace,gnss_error *e)
 {
     if(!trace) return fail(e,GNSS_E_ARGUMENT,"Missing GPS1 frame trace file");
-    return run(scene,duration_ms,channels,E200_V4_ABI,1,0,0,trace,1,NULL,NULL,-1,e);
+    return run(scene,duration_ms,channels,E200_V4_ABI,1,0,0,trace,1,NULL,NULL,-1,NULL,NULL,e);
 }
 
 int gnss_e200_v4_nav_capture(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,FILE *frames,FILE *capture,gnss_error *e)
 {
     if(!frames || !capture) return fail(e,GNSS_E_ARGUMENT,"Missing navigation capture files");
-    return run(scene,duration_ms,channels,E200_V4_ABI,1,0,0,frames,1,capture,NULL,-1,e);
+    return run(scene,duration_ms,channels,E200_V4_ABI,1,0,0,frames,1,capture,NULL,-1,NULL,NULL,e);
 }
 
 int gnss_e200_v4_digital_run(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,
@@ -696,5 +852,5 @@ int gnss_e200_v4_digital_run(const gnss_scene *scene,uint32_t duration_ms,unsign
 {
     if(!result) return fail(e,GNSS_E_ARGUMENT,"Missing digital validation result");
     *result=(gnss_e200_digital_result){.terminal=-1};
-    return run(scene,duration_ms,channels,E200_V4_ABI,1,0,0,NULL,0,NULL,result,-1,e);
+    return run(scene,duration_ms,channels,E200_V4_ABI,1,0,0,NULL,0,NULL,result,-1,NULL,NULL,e);
 }

@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "static_scene.h"
+#include "../../firmware/board/e200/gnss-web/tx-common.h"
 
 struct scenario {
     gnss_scene_config config;
@@ -77,13 +78,22 @@ static int value(struct scenario *s,unsigned key,const char *text)
     double v[3];
     uint32_t n;
     switch(key) {
-    case PROFILE: return !strcmp(text,"gps-v4-static-1");
+    case PROFILE:
+#ifdef E200_WEB12
+        return !strcmp(text,"gps-rf-ab-1");
+#else
+        return !strcmp(text,"gps-v4-static-1");
+#endif
     case START: return epoch(text,&c->start);
     case DURATION: return integer(text,10,1,1800000,&c->duration_ms);
     case RECEIVER: return numbers(text,c->receiver_m,3);
     case PRNS: return integer(text,0,1,UINT32_MAX,&c->allowed_prns);
     case CHANNELS:
+#ifdef E200_WEB12
+        if(!integer(text,10,8,12,&n) || (n&1u)) return 0;
+#else
         if(!integer(text,10,1,8,&n)) return 0;
+#endif
         c->max_channels=n;return 1;
     case ELEVATION:
         if(!numbers(text,v,1) || v[0]<-90 || v[0]>90) return 0;
@@ -173,12 +183,14 @@ static int open_scene(const char *rinex,const struct scenario *s,gnss_scene **ou
     gnss_rinex_free(&table);
     gnss_scene_info info;
     if(!rc) rc=gnss_scene_get_info(scene,&info,e);
-    if(!rc && info.channels<minimum_channels)
-        rc=fail(e,GNSS_E_RANGE,0,"Scene does not contain the requested channels","");
+    if(!rc && info.channels<minimum_channels) {
+        const int extended_track=points && cfg.continuous && path[points-1].time_s>cfg.duration_ms/1000.;
+        rc=fail(e,extended_track?GNSS_E_STALE:GNSS_E_RANGE,0,"Scene does not contain the requested channels","");
+    }
     if(!rc) {
         gnss_scene_epoch checked;
         rc=gnss_scene_epoch_at(scene,0,&checked,e);
-        if(!rc) rc=gnss_scene_epoch_at(scene,info.sample_count-1,&checked,e);
+        if(!rc) rc=gnss_scene_epoch_at(scene,(uint64_t)cfg.duration_ms*cfg.sample_rate_hz/1000-1,&checked,e);
     }
     if(rc) {gnss_scene_free(scene);return rc;}
     *out=scene;*settings=cfg;settings->max_channels=info.channels;
@@ -189,25 +201,21 @@ int gnss_e200_static_scene_open(const char *rinex,const char *path,gnss_scene **
     gnss_scene_config *settings,gnss_error *e)
 {
     struct scenario s={.config={.sample_rate_hz=7680000,.navigation={.aodo=31}}};
+#ifdef E200_WEB12
+    s.config.navigation.page_policy=GNSS_LNAV_PAGES_WEEK_ALIGNED;
+    s.config.atmosphere.models=GNSS_PROPAGATION_NOMINAL;
+#endif
     int rc=read_scenario(path,&s,e);
     return rc?rc:open_scene(rinex,&s,out,settings,s.config.max_channels,NULL,0,e);
 }
 
 static int wgs84(double lat,double lon,double height,double out[3])
 {
-    if(!isfinite(lat) || fabs(lat)>90 || !isfinite(lon) || fabs(lon)>180 ||
-       !isfinite(height) || height< -500 || height>100000) return 0;
-    const double rad=3.14159265358979323846/180.0, eccentricity_sq=6.6943799901413165e-3;
-    const double slat=sin(lat*rad), clat=cos(lat*rad);
-    const double n=6378137.0/sqrt(1-eccentricity_sq*slat*slat);
-    out[0]=(n+height)*clat*cos(lon*rad);
-    out[1]=(n+height)*clat*sin(lon*rad);
-    out[2]=(n*(1-eccentricity_sq)+height)*slat;
-    return 1;
+    return tx_wgs84(lat,lon,height,out);
 }
 
 static int web_scene_open(const char *rinex,double lat,double lon,double height,unsigned seconds,int tx,
-    unsigned models,gnss_web_gps_start start,const gnss_scene_waypoint *path,unsigned points,
+    unsigned models,gnss_web_gps_start start,const gnss_gps_time *recent,const gnss_scene_waypoint *path,unsigned points,unsigned continuous,
     gnss_scene **out,gnss_scene_config *settings,gnss_error *e)
 {
     const double rad=3.14159265358979323846/180.0;
@@ -225,14 +233,30 @@ static int web_scene_open(const char *rinex,double lat,double lon,double height,
     default: return fail(e,GNSS_E_RANGE,0,"Invalid static GPS start profile","");
     }
     struct scenario s={.config={.sample_rate_hz=7680000,.navigation={.aodo=31},
-        .start={2190,tow},.duration_ms=seconds*1000,.allowed_prns=UINT32_MAX,
+        .start={2190,tow},.duration_ms=seconds*1000,.allowed_prns=UINT32_MAX,.continuous=continuous,
         .atmosphere={.models=models},
         .max_channels=tx?8u:4u,.elevation_mask_rad=5*rad,.navigation_epoch={2190,518400},.first_page=1},
         .validity={.start_time={2190,500000},.end_time={2191,100000}},
         .almanac={2190,516096},.leap_week=2191,.leap_day=1,.leap_count=18};
     s.config.navigation.page_policy=(uint8_t)page_policy;
+    if(recent) {
+        if(!tx || recent->week<1 || recent->week>999999 || !isfinite(recent->tow) ||
+           recent->tow<0 || recent->tow>=604800 || fmod(recent->tow,6)!=0)
+            return fail(e,GNSS_E_RANGE,0,"Invalid recent GPS epoch","");
+        int32_t week=recent->week;
+        s.config.start=*recent;
+        s.config.max_channels=12;
+        s.config.navigation.page_policy=GNSS_LNAV_PAGES_WEEK_ALIGNED;
+        s.validity=(gnss_interval){{week-1,0},{week+1,0}};
+        s.almanac=(gnss_gps_time){week,floor(recent->tow/4096)*4096};
+        s.leap_week=week+1;
+        s.leap_day=1;
+    }
     if(seconds<min_seconds) return fail(e,GNSS_E_RANGE,0,"Duration does not cover selected GPS start profile","");
-    if(models>GNSS_PROPAGATION_NOMINAL || seconds>(tx?120u:60u) || !wgs84(lat,lon,height,s.config.receiver_m))
+#ifdef E200_WEB12
+    if(tx) s.config.max_channels=12;
+#endif
+    if(models>GNSS_PROPAGATION_NOMINAL || seconds>(tx?E200_TX_MAX_SECONDS:60u) || !wgs84(lat,lon,height,s.config.receiver_m))
         return fail(e,GNSS_E_RANGE,0,"Invalid static web scene","");
     return open_scene(rinex,&s,out,settings,4,path,points,e);
 }
@@ -240,7 +264,7 @@ static int web_scene_open(const char *rinex,double lat,double lon,double height,
 int gnss_e200_web_scene_open(const char *rinex,double lat,double lon,double height,unsigned seconds,
     gnss_scene **out,gnss_scene_config *settings,gnss_error *e)
 {
-    return web_scene_open(rinex,lat,lon,height,seconds,0,GNSS_PROPAGATION_VACUUM,GNSS_WEB_GPS_START_LEGACY,NULL,0,out,settings,e);
+    return web_scene_open(rinex,lat,lon,height,seconds,0,GNSS_PROPAGATION_VACUUM,GNSS_WEB_GPS_START_LEGACY,NULL,NULL,0,0,out,settings,e);
 }
 
 int gnss_e200_web_tx_scene_open(const char *rinex,double lat,double lon,double height,unsigned seconds,
@@ -264,17 +288,44 @@ int gnss_e200_web_tx_open_profile(const char *rinex,const gnss_e200_web_waypoint
         out,settings,e);
 }
 
-int gnss_e200_web_tx_open_with_start(const char *rinex,const gnss_e200_web_waypoint *waypoints,unsigned count,
-    unsigned seconds,unsigned models,gnss_web_gps_start start,gnss_scene **out,gnss_scene_config *settings,gnss_error *e)
+static int web_tx_open(const char *rinex,const gnss_e200_web_waypoint *waypoints,unsigned count,
+    unsigned seconds,unsigned models,gnss_web_gps_start start,const gnss_gps_time *recent,unsigned continuous,
+    gnss_scene **out,gnss_scene_config *settings,gnss_error *e)
 {
-    if(!waypoints || !count || count>GNSS_SCENE_MAX_WAYPOINTS || (count>1 && seconds<60) || seconds>120)
+    bool auto_track=false;
+#ifdef E200_WEB12
+    auto_track=count>1 && continuous && !seconds;
+#endif
+    if(!waypoints || !count || count>GNSS_SCENE_MAX_WAYPOINTS ||
+       (count>1 && seconds<60 && !auto_track) || seconds>E200_TX_MAX_SECONDS)
         return fail(e,GNSS_E_RANGE,0,"Invalid route count or duration","");
     if(start!=GNSS_WEB_GPS_START_LEGACY && count!=1)
         return fail(e,GNSS_E_RANGE,0,"Invalid start profile for web TX scene","");
-    if(count==1)
+    if(count==1) {
+        if(continuous) seconds=1; /* Validate startup coverage and extend LNAV as needed. */
         return web_scene_open(rinex,waypoints[0].lat,waypoints[0].lon,waypoints[0].height_m,seconds,1,
-            models,start,NULL,0,out,settings,e);
+            models,start,recent,NULL,0,continuous,out,settings,e);
+    }
     gnss_scene_waypoint path[GNSS_SCENE_MAX_WAYPOINTS];
+#ifdef E200_WEB12
+    if(auto_track) {
+        struct tx_point points[TX_MAX_POINTS];
+        struct tx_track_plan plan;
+        _Static_assert(TX_MAX_POINTS == GNSS_SCENE_MAX_WAYPOINTS,"Web and scene track bounds must match");
+        for(unsigned i=0;i<count;++i)
+            points[i]=(struct tx_point){waypoints[i].lat,waypoints[i].lon,waypoints[i].height_m};
+        if(!tx_plan_track(points,count,&plan))
+            return fail(e,GNSS_E_RANGE,0,"Track needs distinct valid waypoints","");
+        for(unsigned i=0;i<plan.points;++i) {
+            path[i].time_s=plan.arrival[i];
+            memcpy(path[i].position_m,plan.position[i],sizeof(path[i].position_m));
+        }
+        /* Only bootstrap LNAV here. The scene checks coverage through the
+         * route end and builds navigation frames as playback advances. */
+        return web_scene_open(rinex,waypoints[0].lat,waypoints[0].lon,waypoints[0].height_m,1,1,
+            models,start,recent,path,plan.points,continuous,out,settings,e);
+    }
+#endif
     double weights[GNSS_SCENE_MAX_WAYPOINTS]={0}, total=0;
     for(unsigned i=0;i<count;++i) {
         if(!wgs84(waypoints[i].lat,waypoints[i].lon,waypoints[i].height_m,path[i].position_m))
@@ -289,5 +340,25 @@ int gnss_e200_web_tx_open_with_start(const char *rinex,const gnss_e200_web_waypo
     path[0].time_s=45;
     for(unsigned i=1;i<count;++i) path[i].time_s=path[i-1].time_s+(seconds-50)*weights[i]/total;
     return web_scene_open(rinex,waypoints[0].lat,waypoints[0].lon,waypoints[0].height_m,seconds,1,
-        models,start,path,count,out,settings,e);
+        models,start,recent,path,count,continuous,out,settings,e);
+}
+
+int gnss_e200_web_tx_open_with_start(const char *rinex,const gnss_e200_web_waypoint *waypoints,unsigned count,
+    unsigned seconds,unsigned models,gnss_web_gps_start start,gnss_scene **out,gnss_scene_config *settings,gnss_error *e)
+{
+    return web_tx_open(rinex,waypoints,count,seconds,models,start,NULL,0,out,settings,e);
+}
+
+int gnss_e200_web_tx_open_recent(const char *rinex,const gnss_e200_web_waypoint *waypoints,unsigned count,
+    unsigned seconds,gnss_gps_time epoch,gnss_scene **out,gnss_scene_config *settings,gnss_error *e)
+{
+    return web_tx_open(rinex,waypoints,count,seconds,GNSS_PROPAGATION_NOMINAL,
+        GNSS_WEB_GPS_START_LEGACY,&epoch,0,out,settings,e);
+}
+
+int gnss_e200_web_tx_open_continuous(const char *rinex,const gnss_e200_web_waypoint *waypoints,unsigned count,
+    unsigned route_seconds,const gnss_gps_time *epoch,gnss_scene **out,gnss_scene_config *settings,gnss_error *e)
+{
+    return web_tx_open(rinex,waypoints,count,route_seconds,GNSS_PROPAGATION_NOMINAL,
+        GNSS_WEB_GPS_START_LEGACY,epoch,1,out,settings,e);
 }

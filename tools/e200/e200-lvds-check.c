@@ -6,6 +6,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <poll.h>
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <string.h>
@@ -17,8 +18,11 @@
 #include "e200_ad9361_config.h"
 #include "no_os_delay.h"
 #include "e200_v3.h"
+#include "e200_unified_regs.h"
+#include "e200_ab_profile.h"
 #include "static_scene.h"
 #include "tx-common.h"
+#include "tx-nav.h"
 
 /* ADI AXI AD9361 DAC registers relative to the combined ADC aperture. */
 #define ADC_VERSION       0x0000u
@@ -199,12 +203,17 @@ static int quiet(struct ad9361_rf_phy *phy)
     return ret;
 }
 
+static int read_navigation_id(uint32_t *id, uint32_t *capability);
+
 static int fixed_iq(struct ad9361_rf_phy *phy)
 {
     struct axi_adc *adc = phy->rx_adc;
     volatile uint32_t *regs;
     FILE *file = NULL;
     int ret = -EIO, cfg, observe, synth;
+    uint32_t shell, capability;
+    if (read_navigation_id(&shell, &capability) || shell == E200_REGS_SHELL_ID)
+        return -ENODEV; /* This diagnostic needs the legacy fixed-vector shell. */
     int fd = open("/dev/mem", O_RDWR | O_SYNC);
     if (fd < 0)
         return -errno;
@@ -302,7 +311,7 @@ struct navigation_capture {
     FILE *iq;
 };
 
-static int read_navigation_capability(uint32_t *capability)
+static int read_navigation_id(uint32_t *id, uint32_t *capability)
 {
     int fd = open("/dev/mem", O_RDONLY | O_SYNC);
     if (fd < 0)
@@ -311,9 +320,16 @@ static int read_navigation_capability(uint32_t *capability)
     close(fd);
     if (regs == MAP_FAILED)
         return -errno;
+    *id = regs[0];
     *capability = regs[2];
     munmap((void *)regs, 4096);
     return 0;
+}
+
+static int read_navigation_capability(uint32_t *capability)
+{
+    uint32_t id;
+    return read_navigation_id(&id, capability);
 }
 
 static bool parse_tx_attenuation_mdb(const char *value, uint32_t *mdb)
@@ -330,6 +346,7 @@ static bool parse_tx_attenuation_mdb(const char *value, uint32_t *mdb)
     return true;
 }
 
+#ifndef E200_WEB12
 static int navigation_preflight(char **argv, struct navigation_capture *capture, bool rf)
 {
     gnss_error error = {0};
@@ -443,6 +460,137 @@ static int navigation_preflight(char **argv, struct navigation_capture *capture,
     return 0;
 }
 
+#else
+static int navigation_preflight(char **argv, struct navigation_capture *capture, bool rf)
+{
+    gnss_error error = {0};
+    struct stat st;
+    const char *terminated = getenv("E200_LVDS_TX_TERMINATED");
+    const char *conducted = getenv("E200_NAV_RF_CONDUCTED");
+    const char *shielded = getenv("E200_NAV_RF_SHIELDED");
+    const bool load = terminated && strcmp(terminated, "yes") == 0;
+    const bool receiver = rf && conducted && strcmp(conducted, "yes") == 0;
+    const bool antennas = rf && shielded && strcmp(shielded, "yes") == 0;
+    const char *attenuation = getenv("E200_NAV_RF_ATTEN_MDB");
+    const char *conducted_min = getenv("E200_NAV_RF_CONDUCTED_MIN_ATTEN_MDB");
+    if (!antennas || load || receiver) {
+        fputs("A/B bench requires the physically confirmed shielded path\n", stderr);
+        return -1;
+    }
+    if ((load && (receiver || antennas)) || (receiver && antennas)) {
+        fputs("Conflicting TX paths\n", stderr);
+        return -1;
+    }
+    if (!load && !receiver && !antennas) {
+        fputs("Navigation bench test requires E200_LVDS_TX_TERMINATED=yes after physical confirmation\n", stderr);
+        return -1;
+    }
+    capture->tx_attenuation_mdb = MAX_TX_ATTEN_MDB;
+    const bool override = attenuation && *attenuation;
+    if ((conducted_min && *conducted_min) || (receiver && override)) {
+        uint32_t minimum;
+        if (!receiver || !override || !parse_tx_attenuation_mdb(conducted_min, &minimum)) {
+            fputs("Conducted TX1 attenuation override requires a valid calibrated minimum\n", stderr);
+            return -1;
+        }
+        if (!parse_tx_attenuation_mdb(attenuation, &capture->tx_attenuation_mdb)) {
+            fputs("Conducted TX1 attenuation override must be 0 to 89750 mdB in 250 mdB steps\n", stderr);
+            return -1;
+        }
+        if (capture->tx_attenuation_mdb < minimum) {
+            fputs("Conducted TX1 attenuation must not be lower than the calibrated minimum\n", stderr);
+            return -1;
+        }
+    } else if (override) {
+        if (!antennas || (strcmp(attenuation, "89750") && strcmp(attenuation, "83750") &&
+                          strcmp(attenuation, "77750") && strcmp(attenuation, "71750"))) {
+            fputs("TX1 attenuation override requires shielded --nav-rf and a supported attenuation step\n", stderr);
+            return -1;
+        }
+        capture->tx_attenuation_mdb = (uint32_t)strtoul(attenuation, NULL, 10);
+    }
+    const char *bandwidth = getenv("E200_NAV_TX_BW_HZ");
+    if (bandwidth && *bandwidth) {
+        const char *resident = getenv("E200_NAV_CLOCK_RESIDENT");
+        if (!rf || !resident || strcmp(resident, "yes") ||
+            (strcmp(bandwidth, "36000000") && strcmp(bandwidth, "56000000"))) {
+            fputs("TX bandwidth override requires resident offset-iq --nav-rf and 36000000 or 56000000 Hz\n",
+                  stderr);
+            return -1;
+        }
+        capture->tx_bandwidth_hz = !strcmp(bandwidth, "56000000") ? OFFSET_WIDE_TX_BW_HZ : OFFSET_TX_BW_HZ;
+    }
+    for (unsigned i = 2; i <= 3; ++i) {
+        if (stat(argv[i], &st) || !S_ISREG(st.st_mode)) {
+            fputs("Invalid navigation scene input (regular RINEX and CONFIG files required)\n", stderr);
+            return -1;
+        }
+    }
+    if (gnss_e200_static_scene_open(argv[2], argv[3], &capture->scene, &capture->settings, &error)) {
+        fprintf(stderr, "Invalid navigation scene: %s\n", error.message);
+        return -1;
+    }
+    if (!e200_ab_gain(getenv("E200_AB_GAIN_MODE"), capture->settings.max_channels) ||
+        capture->settings.duration_ms != SHIELDED_MAX_DURATION_MS) {
+        fputs("A/B bench requires a valid gain plan and a 120-second fixture\n", stderr);
+        return -1;
+    }
+    if (!rf && (capture->settings.duration_ms != 1 || capture->settings.sample_rate_hz != 7680000)) {
+        fputs("Navigation chip capture requires duration_ms=1 at 7680000 samples/s\n", stderr);
+        return -1;
+    }
+    const uint32_t max_duration_ms = antennas ? SHIELDED_MAX_DURATION_MS : RF_MAX_DURATION_MS;
+    if (rf && (capture->settings.duration_ms > max_duration_ms ||
+               capture->settings.sample_rate_hz != 7680000)) {
+        fprintf(stderr, "Navigation RF bench requires duration_ms <= %u at 7680000 samples/s\n",
+                max_duration_ms);
+        return -1;
+    }
+    for (unsigned i = 4; i <= (rf ? 4u : 5u); ++i) {
+        if (!lstat(argv[i], &st) || errno != ENOENT) {
+            fputs("Navigation output must not exist (including symbolic links)\n", stderr);
+            return -1;
+        }
+    }
+    const unsigned capacity=gnss_e200_ab_nav_capacity();
+    if (!capacity || capture->settings.max_channels > capacity) {
+        fputs("A/B navigation requires shell 0x474e000c or 0x474e000a with sufficient lane capacity\n", stderr);
+        return -1;
+    }
+    uint32_t capability=0;
+    if (read_navigation_capability(&capability)) {
+        fputs("Cannot read navigation shell capability\n", stderr);
+        return -1;
+    }
+    if (capability != OFFSET_SHELL_CAP) {
+        fputs("A/B fixture requires the 61.44 MSPS offset-IQ capability\n", stderr);
+        return -1;
+    }
+    capture->offset_iq = true;
+    if (capture->tx_bandwidth_hz && !capture->offset_iq) {
+        fputs("TX bandwidth override requires the running offset-iq PL\n", stderr);
+        return -1;
+    }
+    if (!capture->tx_bandwidth_hz)
+        capture->tx_bandwidth_hz = capture->offset_iq ? OFFSET_TX_BW_HZ : GPS_TX_BW_HZ;
+    if (capture->offset_iq && !rf) {
+        fputs("Use the baseband PL for the 7.68 MS/s chip capture\n", stderr);
+        return -1;
+    }
+    /* Exclusive creation is before radio setup; a failing open cannot radiate. */
+    capture->frames = fopen(argv[4], "wbx");
+    if (!rf && capture->frames)
+        capture->iq = fopen(argv[5], "wbx");
+    if (!capture->frames || (!rf && !capture->iq)) {
+        fputs("Cannot create exclusive navigation output files\n", stderr);
+        return -1;
+    }
+    return 0;
+}
+
+#endif
+
+#ifndef E200_WEB12
 static int web_preflight(int argc, char **argv, struct navigation_capture *capture)
 {
     unsigned count = (unsigned)(argc - 4) / 3, seconds, value;
@@ -508,6 +656,75 @@ static int web_preflight(int argc, char **argv, struct navigation_capture *captu
     return 0;
 }
 
+#else
+static int web_preflight(int argc, char **argv, struct navigation_capture *capture)
+{
+    unsigned count = (unsigned)(argc - 4) / 3, seconds, value;
+    gnss_e200_web_waypoint path[GNSS_SCENE_MAX_WAYPOINTS];
+    gnss_error error = {0};
+    uint32_t capability=0;
+    struct stat cancel_pipe;
+    const char *mode=getenv("E200_WEB_CONTINUOUS");
+    bool continuous=mode && strcmp(mode,"1") == 0;
+    bool auto_track=continuous && count>1 && !strcmp(argv[2],"auto");
+    seconds=0;
+    if (fstat(STDIN_FILENO, &cancel_pipe) || !S_ISFIFO(cancel_pipe.st_mode) ||
+        (!auto_track && (!tx_uint(argv[2], E200_TX_MAX_SECONDS, &seconds) ||
+                         (count > 1 ? seconds < 60u : (continuous ? seconds != 0 : seconds == 0)))) ||
+        !tx_uint(argv[3], E200_TX_ATTEN_LIMIT, &value) || value % TX_ATTEN_STEP_MDB ||
+        gnss_e200_tx_cancelled(STDIN_FILENO)) {
+        fputs("Invalid or cancelled resident web TX request\n", stderr);
+        return -1;
+    }
+    for (unsigned i = 0; i < count; ++i) {
+        char **p = argv + 4 + 3 * i;
+        if (!tx_double(p[0], -90, 90, &path[i].lat) || !tx_double(p[1], -180, 180, &path[i].lon) ||
+            !tx_double(p[2], -500, 100000, &path[i].height_m)) return -1;
+    }
+    if (!e200_web12_attenuation(value) || gnss_e200_ab_nav_capacity() != 12 ||
+        read_navigation_capability(&capability) || capability != OFFSET_SHELL_CAP) {
+        fputs("Web A/B TX requires the qualified 12-lane shielded profile\n", stderr);
+        return -1;
+    }
+    const char *shielded = getenv("E200_NAV_RF_SHIELDED");
+    if (!shielded || strcmp(shielded,"yes") != 0) return -1;
+    const char *rinex = "/usr/share/e200-gnss-data/brdc0010.22n";
+    gnss_gps_time recent = {2447,63000};
+    const char *selection=getenv("E200_WEB_NAV");
+    bool use_recent=continuous && selection && strcmp(selection,"recent") == 0;
+    bool use_upload=continuous && selection && strcmp(selection,"uploaded") == 0;
+    int nav_fd=-1;
+    char uploaded[48];
+    if (use_recent) rinex = "/usr/share/e200-gnss-data/brdc3330.26n";
+    if (use_upload) {
+        nav_fd=tx_nav_open();
+        if (nav_fd<0) return -1;
+        snprintf(uploaded,sizeof(uploaded),"/proc/self/fd/%d",nav_fd);
+        if (!tx_nav_epoch(uploaded,&recent)) { close(nav_fd); return -1; }
+        rinex=uploaded;
+    }
+    int rc = continuous ? gnss_e200_web_tx_open_continuous(rinex,path,count,seconds,
+        use_recent || use_upload ? &recent : NULL,
+        &capture->scene,&capture->settings,&error) :
+        gnss_e200_web_tx_open_profile(rinex,path,count,seconds,GNSS_PROPAGATION_NOMINAL,
+        &capture->scene,&capture->settings,&error);
+    if (nav_fd>=0) close(nav_fd);
+    if (rc) {
+        if (auto_track && rc == GNSS_E_STALE) fputs("E200 WEB TRACK_COVERAGE\n", stderr);
+        fprintf(stderr,"Web A/B scene rejected: %s\n",error.message);
+        return -1;
+    }
+    printf("E200 GPS start: week=%d sow=%.0f channels=%u\n",capture->settings.start.week,
+        capture->settings.start.tow,capture->settings.max_channels);
+    capture->tx_attenuation_mdb = value;
+    capture->tx_bandwidth_hz = OFFSET_TX_BW_HZ;
+    capture->offset_iq = true;
+    capture->web = true;
+    return 0;
+}
+
+#endif
+
 static int navigation_iq(struct ad9361_rf_phy *phy, struct navigation_capture *capture)
 {
     struct axi_adc *adc = phy->rx_adc;
@@ -543,6 +760,29 @@ static int navigation_iq(struct ad9361_rf_phy *phy, struct navigation_capture *c
         fprintf(stderr, "Navigation capture failed: %s\n", error.message);
     return rc;
 }
+
+#ifdef E200_WEB12
+static int web_radio_control(void *context)
+{
+    struct ad9361_rf_phy *phy = context;
+    struct pollfd control = {.fd = STDIN_FILENO, .events = POLLIN};
+    int ready = poll(&control, 1, 0);
+    if (ready <= 0) return ready < 0 && errno != EINTR;
+    if (control.revents != POLLIN) return 1; /* EOF takes precedence over queued writes. */
+    uint32_t requested, readback;
+    if (read(control.fd, &requested, sizeof(requested)) != sizeof(requested) ||
+        !e200_web12_attenuation(requested) ||
+        ad9361_set_tx_attenuation(phy, TX1, requested) < 0 ||
+        ad9361_get_tx_attenuation(phy, TX1, &readback) < 0 || readback != requested) {
+        fputs("TX1 attenuation update could not be confirmed\n", stderr);
+        return 1;
+    }
+    printf("E200 WEB SET_ATTEN %" PRIu32 "\n", readback);
+    fflush(stdout);
+    return 0;
+}
+
+#endif
 
 static int navigation_rf(struct ad9361_rf_phy *phy, struct navigation_capture *capture)
 {
@@ -614,10 +854,21 @@ static int navigation_rf(struct ad9361_rf_phy *phy, struct navigation_capture *c
     printf("RF bench armed: TX LO=%" PRIu64 " Hz locked; bandwidth=%" PRIu32
            " Hz; TX1 bridge, TX2 ZERO; TX1 attenuation=%" PRIu32 " mdB; duration=%" PRIu32 " ms\n",
            lo, bandwidth, tx1, capture->settings.duration_ms);
-    int rc = capture->web ? gnss_e200_v4_web_tx_run(capture->scene, capture->settings.duration_ms,
-        capture->settings.max_channels, STDIN_FILENO, &error) :
+#ifdef E200_WEB12
+    int rc = capture->web ? gnss_e200_v4_web_tx_controlled(capture->scene,
+        capture->settings.continuous ? 0 : capture->settings.duration_ms,
+        capture->settings.max_channels, STDIN_FILENO, web_radio_control, phy, &error) :
         gnss_e200_v4_nav_trace(capture->scene, capture->settings.duration_ms,
             capture->settings.max_channels, capture->frames, &error);
+    if (capture->web && capture->settings.continuous && rc == GNSS_E_STALE &&
+        (strstr(error.message, "Ephemeris outside") || strstr(error.message, "Validity does not cover")))
+        puts("E200 WEB NAV_EXPIRED");
+#else
+    int rc = capture->web ? gnss_e200_v4_web_tx_run(capture->scene,
+        capture->settings.duration_ms, capture->settings.max_channels, STDIN_FILENO, &error) :
+        gnss_e200_v4_nav_trace(capture->scene, capture->settings.duration_ms,
+            capture->settings.max_channels, capture->frames, &error);
+#endif
     if (rc)
         fprintf(stderr, "Navigation RF bench failed: %s\n", error.message);
     return rc;
@@ -650,6 +901,12 @@ int main(int argc, char **argv)
         fprintf(stderr, "usage: %s [--fixed-iq] [--7m68 | --61m44]\n       --nav-iq RINEX CONFIG FRAMES.gps1 IQ.trace\n       --nav-rf RINEX CONFIG FRAMES.gps1\n", argv[0]);
         return 2;
     }
+#ifdef E200_WEB12
+    if (!rf) {
+        fputs("A/B binary supports only shielded navigation bench commands\n", stderr);
+        return 2;
+    }
+#endif
     setvbuf(stdout, NULL, _IOLBF, 0);
     if ((web && web_preflight(argc, argv, &capture)) ||
         (!web && navigation && navigation_preflight(argv, &capture, rf))) {

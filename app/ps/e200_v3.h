@@ -10,9 +10,14 @@ int gnss_e200_v4_trace(const gnss_scene *scene,uint32_t duration_ms,unsigned cha
 int gnss_e200_v4_nav_run(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,gnss_error *error);
 int gnss_e200_tx_cancelled(int fd);
 int gnss_e200_v4_web_tx_run(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,int cancel_fd,gnss_error *error);
+/* The callback runs in the stream owner and returns nonzero to end the session. */
+int gnss_e200_v4_web_tx_controlled(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,
+    int cancel_fd,int (*control_poll)(void *),void *context,gnss_error *error);
 int gnss_e200_v4_nav_trace(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,FILE *trace,gnss_error *error);
 int gnss_e200_v4_nav_capture(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,FILE *frames,FILE *capture,gnss_error *error);
 /* Read only the always-present shell GPIO; never touch optional AXI slaves. */
+uint32_t gnss_e200_ab_nav_shell(void);
+unsigned gnss_e200_ab_nav_capacity(void);
 int gnss_e200_v4_nav_profile(gnss_error *error);
 enum gnss_e200_digital_block {
     E200_DIGITAL_NOT_BLOCKED=0, E200_DIGITAL_WRONG_SHELL,

@@ -1,0 +1,349 @@
+--- a/app/ps/CMakeLists.txt
++++ b/app/ps/CMakeLists.txt
+@@ -35,6 +35,7 @@
+ target_compile_definitions(e200-web-tx PRIVATE E200_WEB_HOST="${E200_WEB_HOST}")
+ target_compile_options(e200-web-tx PRIVATE -Wall -Wextra -Werror)
+ add_executable(e200-web-tx-supervisor ${E200_WEB_SOURCE}/tx-supervisor.c)
++target_link_libraries(e200-web-tx-supervisor PRIVATE gnss-e200-runtime)
+ target_compile_options(e200-web-tx-supervisor PRIVATE -Wall -Wextra -Werror)
+ add_executable(e200-web-nav ${E200_WEB_SOURCE}/nav-cgi.c)
+ target_link_libraries(e200-web-nav PRIVATE gnss-navigation)
+--- a/app/ps/e200_unified_regs.h
++++ b/app/ps/e200_unified_regs.h
+@@ -1,6 +1,8 @@
+ #ifndef E200_UNIFIED_REGS_H
+ #define E200_UNIFIED_REGS_H
+ 
++#include <stdint.h>
++
+ #define E200_REGS_BASE 0x43c10000u
+ #define E200_REGS_SHELL_ID 0x474e010cu
+ #define E200_REGS_ABI 1u
+@@ -12,6 +14,13 @@
+     E200_REGS_VERSION=0x10, E200_REGS_FEATURES=0x14,
+     E200_REGS_MAILBOX_TX=0x20, E200_REGS_MAILBOX_RX=0x30,
+     E200_REGS_SESSION=0x40, E200_REGS_TRACE_CONTROL=0x50,
+-    E200_REGS_TRACE_DATA=0x60
++    E200_REGS_TRACE_DATA=0x60, E200_REGS_SESSION_STATUS=0x48,
++    E200_REGS_CLOCK_FLAGS=0x78, E200_REGS_CLOCK_CYCLES=0x80, E200_REGS_CLOCK_DAC=0x88
++};
++
++struct e200_web_registers {
++    uint32_t flags, cycles, dac, session;
+ };
++enum e200_web_probe { E200_WEB_NO_MAP, E200_WEB_BAD_PROFILE, E200_WEB_CHANGING, E200_WEB_VERIFIED };
++enum e200_web_probe e200_web_read_registers(struct e200_web_registers *out);
+ #endif
+--- a/app/ps/e200_v3.c
++++ b/app/ps/e200_v3.c
+@@ -150,6 +150,36 @@
+     return ok;
+ }
+ 
++enum e200_web_probe e200_web_read_registers(struct e200_web_registers *out)
++{
++    struct endpoint ep={.fd=-1};
++    enum e200_web_probe result=E200_WEB_NO_MAP;
++    if (open_endpoint(&ep,"e200-gnss-regs",E200_REGS_BASE,0)) {
++        result=E200_WEB_BAD_PROFILE;
++        if (unified_id(&ep)) {
++            out->session=ep.regs[E200_REGS_SESSION_STATUS/4];
++            result=E200_WEB_CHANGING;
++            /* Bracket the live cycle count with the flags (including the window sequence).
++             * Verify the count and DAC again without writing the shared snapshot latch. */
++            for (unsigned i=0;i<4;++i) {
++                uint32_t flags=ep.regs[E200_REGS_CLOCK_FLAGS/4];
++                uint32_t cycles=ep.regs[E200_REGS_CLOCK_CYCLES/4];
++                uint32_t dac=ep.regs[E200_REGS_CLOCK_DAC/4];
++                if (cycles!=ep.regs[E200_REGS_CLOCK_CYCLES/4] ||
++                    dac!=ep.regs[E200_REGS_CLOCK_DAC/4] || flags!=ep.regs[E200_REGS_CLOCK_FLAGS/4])
++                    continue;
++                out->flags=flags;
++                out->cycles=cycles;
++                out->dac=dac;
++                result=E200_WEB_VERIFIED;
++                break;
++            }
++        }
++    }
++    close_endpoint(&ep);
++    return result;
++}
++
+ static void view_endpoint(struct endpoint *ep,const struct endpoint *owner,unsigned offset)
+ {
+     ep->regs=owner->regs+offset/4;
+--- a/firmware/board/e200/gnss-web/S60e200-gnss-web
++++ b/firmware/board/e200/gnss-web/S60e200-gnss-web
+@@ -10,7 +10,8 @@
+ 
+ start_tx() {
+     [ -x "$supervisor" ] || return 0
+-    if ! /usr/lib/e200-gnss-web/gnss-ps-diag check-nav-profile >/dev/null 2>&1; then return 0; fi
++    # Serve the board diagnostics even when the FPGA is not ready. The TX
++    # runner still verifies the profile before it can touch the radio.
+     mkdir -p "$runtime" && chown root:www-data "$runtime" && chmod 0710 "$runtime" || return 1
+     start-stop-daemon -S -q -o -b -m -p "$tx_pid" -x "$supervisor"
+ }
+--- a/firmware/board/e200/gnss-web/index.html
++++ b/firmware/board/e200/gnss-web/index.html
+@@ -27,6 +27,14 @@
+   #digital-report { overflow-wrap: anywhere; white-space: pre-line; }
+   #tx-card { margin-bottom: 1rem; padding: 1rem; border: 1px solid #d3dfeb; background: white; border-radius: .7rem; }
+   #tx-card h2 { margin: 0; font-size: 1.2rem; }
++  #tx-board { margin: .75rem 0; padding: .7rem 0; border-block: 1px solid #d3dfeb; }
++  #tx-board h3 { margin: 0 0 .3rem; font-size: 1rem; }
++  #tx-board-summary { margin: 0 0 .5rem; font-weight: 650; }
++  #tx-board-summary[data-state="ready"] { color: #19643b; }
++  #tx-board-summary[data-state="blocked"] { color: #864015; }
++  #tx-board dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: .5rem 1rem; margin: 0; }
++  #tx-board dt { font-size: .875rem; color: #40536b; }
++  #tx-board dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+   #tx-report { white-space: pre-line; overflow-wrap: anywhere; }
+   #track-map { width: 100%; aspect-ratio: 2; background: #e5f1fa; border: 1px solid #889bb0; display: block; margin-top: .5rem; }
+   #track-points { max-height: 10rem; overflow: auto; }
+@@ -77,6 +85,16 @@
+   </form>
+   <section id="tx-card" aria-labelledby="tx-title">
+     <h2 id="tx-title">板端发射</h2>
++    <section id="tx-board" aria-labelledby="tx-board-title">
++      <h3 id="tx-board-title">发射前状态</h3>
++      <p id="tx-board-summary" role="status">正在读取板端状态…</p>
++      <dl>
++        <div><dt>外部参考 / 实测频偏</dt><dd id="tx-board-reference">—</dd></div>
++        <div><dt>时钟 DAC</dt><dd id="tx-board-dac">—</dd></div>
++        <div><dt>FPGA / 会话</dt><dd id="tx-board-fpga">—</dd></div>
++        <div><dt>射频资源</dt><dd id="tx-board-resources">—</dd></div>
++      </dl>
++    </section>
+     <label for="tx-nav">广播星历</label>
+     <select id="tx-nav"><option value="legacy">brdc0010.22n · 2022-01-01 00:13:42 UTC</option><option value="recent">brdc3330.26n · 2026-11-29 17:29:42 UTC</option></select>
+     <label id="nav-drop">拖入或选择 GPS RINEX 星历<input id="nav-upload" type="file"></label>
+--- a/firmware/board/e200/gnss-web/tx-common.h
++++ b/firmware/board/e200/gnss-web/tx-common.h
+@@ -14,7 +14,7 @@
+ #endif
+ #define TX_REQUEST_SIZE 1600
+ #define TX_MAX_POINTS 16
+-#define TX_REPLY_SIZE 768
++#define TX_REPLY_SIZE 1280
+ #ifdef E200_WEB12
+ #define E200_TX_ATTEN_MIN 30000u
+ #define E200_TX_MAX_SECONDS 300u
+--- a/firmware/board/e200/gnss-web/tx-supervisor.c
++++ b/firmware/board/e200/gnss-web/tx-supervisor.c
+@@ -1,6 +1,7 @@
+ #define _GNU_SOURCE
+ #include <fcntl.h>
+ #include <grp.h>
++#include <inttypes.h>
+ #include <poll.h>
+ #include <signal.h>
+ #include <stdbool.h>
+@@ -8,10 +9,12 @@
+ #include <sys/file.h>
+ #include <sys/random.h>
+ #include <sys/stat.h>
++#include <sys/utsname.h>
+ #include <sys/wait.h>
+ #include <time.h>
+ #include <unistd.h>
+ #include "tx-common.h"
++#include "e200_unified_regs.h"
+ 
+ #ifndef E200_TX_RUNNER
+ #define E200_TX_RUNNER "/usr/lib/e200-gnss-web/tx-runner"
+@@ -270,6 +273,70 @@
+ #endif
+ }
+ 
++static bool read_field(const char *path, const char *expected)
++{
++    char buf[64];
++    int fd = open(path, O_RDONLY | O_CLOEXEC);
++    if (fd < 0) return false;
++    ssize_t n = read(fd, buf, sizeof(buf));
++    close(fd);
++    size_t len = strlen(expected);
++    return (n == (ssize_t)len || (n == (ssize_t)len + 1 && (buf[len] == '\0' || buf[len] == '\n'))) &&
++        !memcmp(buf, expected, len);
++}
++
++static const char *board_resources(void)
++{
++    if (job.pid) return "in_use";
++    const char *occupied[] = {"/sys/bus/spi/devices/spi0.0", "/sys/module/spidev", "/dev/spidev0.0"};
++    for (size_t i = 0; i < sizeof(occupied) / sizeof(*occupied); ++i) {
++        if (!access(occupied[i], F_OK)) return "busy";
++        if (errno != ENOENT) return "unavailable";
++    }
++    struct utsname kernel;
++    const char *spi = "/sys/firmware/devicetree/base/axi/spi@e0006000";
++    char *resolved = realpath("/sys/class/spi_master/spi0/device/of_node", NULL);
++    bool configured = resolved && !strcmp(resolved, spi) && !uname(&kernel) &&
++        !strcmp(kernel.release, "5.15.0-xilinx") &&
++        read_field("/sys/firmware/devicetree/base/amba_pl/axi_ad9361@43c00000/status", "disabled");
++    free(resolved);
++    return configured ? "free" : "configuration";
++}
++
++static void board_status(char *json, size_t size)
++{
++    const char *fpga = "unavailable", *session = "unavailable", *resources = "unavailable";
++    char clock[160] = "null";
++    int lock = open("/run/e200-lvds.lock", O_RDONLY | O_CREAT | O_CLOEXEC, 0600);
++    if (lock >= 0 && !flock(lock, LOCK_SH | LOCK_NB)) {
++        resources = board_resources();
++        if (!read_field("/sys/class/fpga_manager/fpga0/state", "operating")) fpga = "not_operating";
++        else {
++            struct e200_web_registers r = {0};
++            enum e200_web_probe result = e200_web_read_registers(&r);
++            if (result == E200_WEB_BAD_PROFILE) fpga = "wrong_profile";
++            if (result == E200_WEB_CHANGING || result == E200_WEB_VERIFIED) {
++                fpga = "verified";
++                if ((r.session & 0xffff0000u) == 0x4e540000u)
++                    session = (r.session & 8u) ? "fault" :
++                        (r.session & 0xffff044fu) == 0x4e540040u ? "idle" : "not_idle";
++            }
++            if (result == E200_WEB_VERIFIED) {
++                const bool valid = (r.flags & 3u) == 3u;
++                char ppb[24] = "null", dac[8] = "null";
++                if (valid) snprintf(ppb, sizeof(ppb), "%" PRId64, 5 * ((int64_t)r.cycles - 200000000));
++                if (r.dac & 0x20000u) snprintf(dac, sizeof(dac), "%u", r.dac & 0xffffu);
++                snprintf(clock, sizeof(clock), "{\"reference\":\"%s\",\"valid\":%s,\"error_ppb\":%s,\"dac\":%s,\"dac_busy\":%s}",
++                    (r.flags & 4u) ? "pps" : "10mhz", valid ? "true" : "false", ppb, dac,
++                    (r.dac & 0x10000u) ? "true" : "false");
++            }
++        }
++    } else if (lock >= 0 && errno == EWOULDBLOCK) fpga = "busy";
++    if (lock >= 0) close(lock);
++    snprintf(json, size, "{\"fpga\":\"%s\",\"session\":\"%s\",\"resources\":\"%s\",\"clock\":%s}",
++        fpga, session, resources, clock);
++}
++
+ static void request(int fd, char *text)
+ {
+     const char *id = NULL, *error = NULL;
+@@ -277,7 +344,8 @@
+     unsigned floor = 0;
+     bool enabled = link_floor(&floor);
+     struct tx_scene scene = {0};
+-    switch (tx_parse(text, &scene, &id)) {
++    enum tx_command command = tx_parse(text, &scene, &id);
++    switch (command) {
+     case TX_START:
+         if (job.pid) error = "busy";
+         else if (access(E200_TX_DIRTY, F_OK) == 0) error = "cleanup_unconfirmed";
+@@ -313,13 +381,14 @@
+     int n;
+     if (error) n = snprintf(reply, sizeof(reply), "%c{\"state\":\"%s\"}", code == 'b' ? code : 'c', error);
+     else {
+-        char attenuation[10] = "null", pending[16] = "null", duration[16] = "null";
++        char attenuation[10] = "null", pending[16] = "null", duration[16] = "null", board[256] = "null";
++        if (command == TX_STATUS) board_status(board, sizeof(board));
+         if (!job.scene.continuous) snprintf(duration, sizeof(duration), "%u", job.scene.seconds);
+         if (job.pending_attenuation) snprintf(pending, sizeof(pending), "%u", job.pending_attenuation);
+         if (job.readback) snprintf(attenuation, sizeof(attenuation), "%u", job.scene.attenuation);
+         n = snprintf(reply, sizeof(reply), "%c{\"state\":\"%s\",\"reason\":\"%s\",\"cleanup\":\"%s\","
+             "\"run_id\":\"%s\",\"armed\":%s,\"drained\":%s,\"lat\":%.17g,\"lon\":%.17g,\"height_m\":%.17g,"
+-            "\"link_enabled\":%s,\"min_attenuation_mdb\":%u,\"mode\":\"%s\",\"points\":%u,\"end_lat\":%.17g,\"end_lon\":%.17g,\"continuous\":%s,\"duration_s\":%s,\"track_duration_s\":%u,\"nav\":\"%s\",\"attenuation_mdb\":%u,\"attenuation_readback_mdb\":%s,\"pending_attenuation_mdb\":%s}",
++            "\"link_enabled\":%s,\"min_attenuation_mdb\":%u,\"mode\":\"%s\",\"points\":%u,\"end_lat\":%.17g,\"end_lon\":%.17g,\"continuous\":%s,\"duration_s\":%s,\"track_duration_s\":%u,\"nav\":\"%s\",\"attenuation_mdb\":%u,\"attenuation_readback_mdb\":%s,\"pending_attenuation_mdb\":%s,\"board\":%s}",
+             code, job.state, job.reason, job.cleanup, job.id, job.armed?"true":"false", job.drained?"true":"false",
+             job.scene.point[0].lat, job.scene.point[0].lon, job.scene.point[0].height,
+             enabled?"true":"false", floor,
+@@ -328,7 +397,7 @@
+             job.scene.point[job.scene.points ? job.scene.points - 1 : 0].lon,
+             job.scene.continuous ? "true" : "false", duration, job.scene.points > 1 ? job.scene.seconds : 0,
+             job.scene.nav == TX_NAV_UPLOADED ? "uploaded" : job.scene.nav == TX_NAV_RECENT ? "recent" : "legacy",
+-            job.scene.attenuation, attenuation, pending);
++            job.scene.attenuation, attenuation, pending, board);
+     }
+     if (n > 0 && (size_t)n < sizeof(reply)) (void)send(fd, reply, (size_t)n, MSG_NOSIGNAL);
+ }
+--- a/firmware/board/e200/gnss-web/tx.js
++++ b/firmware/board/e200/gnss-web/tx.js
+@@ -4,6 +4,7 @@
+   const inputs = $('scene').elements, map = $('track-map');
+   const route = [];
+   let view = [0, 0, 360, 180], snapshot = null, working = false, error = '', requestSequence = 0;
++  let lastStatus = 0;
+   const active = ['accepted', 'running', 'draining', 'stopping'];
+   const labels = {idle: '空闲，未启动发射。', accepted: '配置已接受，等待板端启动。',
+     running: 'FPGA 已确认开始发送。', draining: 'DAC 已排空，等待核对停机。',
+@@ -78,9 +79,50 @@
+     zoom(event.deltaY < 0 ? .5 : 2, x, y);
+   }, {passive: false});
+ 
++  const fpgaLabels = {verified: '位流已核验', wrong_profile: '位流或 ABI 不匹配', not_operating: 'FPGA 未运行', busy: 'FPGA 正被维护工具占用'};
++  const sessionLabels = {idle: '会话空闲', not_idle: '会话未就绪', fault: '会话故障'};
++  const resourceLabels = {free: '空闲', in_use: '当前会话占用', busy: '射频资源被占用', configuration: '射频或系统配置不匹配'};
++  function readiness(r) {
++    const b = Date.now() - lastStatus < 5000 ? r?.board : null;
++    const clock = b?.clock;
++    const blockers = [];
++    if (b) {
++      if (b.fpga !== 'verified') blockers.push(fpgaLabels[b.fpga] || 'FPGA 状态不可用');
++      if (!clock) {
++        if (b.fpga === 'verified') blockers.push('时钟状态不可用');
++      } else {
++        if (clock.reference !== '10mhz') blockers.push('当前固件要求 10 MHz 参考');
++        if (clock.valid !== true) blockers.push('外部参考无效');
++        if (clock.dac == null) blockers.push('DAC 未初始化');
++        if (clock.dac_busy) blockers.push('DAC 正忙');
++      }
++      if (b.fpga === 'verified' && b.session !== 'idle') blockers.push(sessionLabels[b.session] || '会话状态不可用');
++      if (b.resources !== 'free') blockers.push(resourceLabels[b.resources] || '射频资源状态不可用');
++      if (r.cleanup === 'unconfirmed' || r.state === 'cleanup_unconfirmed') blockers.push('停机清理未确认');
++      if (!r.link_enabled) blockers.push('屏蔽链路未配置');
++    }
++    const running = active.includes(r?.state);
++    const ready = !!b && !blockers.length && !running;
++    return {b, clock, ready, summary: !b ? (r ? '板端状态不可用或已过期' : '正在读取板端状态…') :
++      running ? labels[r.state] : ready ? '板端就绪' : `暂不可启动：${blockers.join('；')}`};
++  }
++  function renderBoard(r) {
++    const {b, clock, ready, summary} = readiness(r);
++    const headline = $('tx-board-summary');
++    if (headline.textContent !== summary) headline.textContent = summary;
++    headline.dataset.state = ready ? 'ready' : b && !active.includes(r.state) ? 'blocked' : 'unknown';
++    $('tx-board-reference').textContent = clock ? `${clock.reference === 'pps' ? 'PPS' : '10 MHz'} · ${clock.valid ? '有效' : '无效'}` +
++      (Number.isFinite(clock.error_ppb) ? ` · ${clock.error_ppb > 0 ? '+' : ''}${clock.error_ppb} ppb` : '') : '—';
++    $('tx-board-dac').textContent = clock ? (clock.dac == null ? '未初始化' : `已初始化 · 码值 ${clock.dac}`) +
++      (clock.dac_busy ? ' · 忙' : '') : '—';
++    $('tx-board-fpga').textContent = b ? [fpgaLabels[b.fpga] || '状态不可用', sessionLabels[b.session]].filter(Boolean).join(' · ') : '—';
++    $('tx-board-resources').textContent = b ? resourceLabels[b.resources] || '状态不可用' : '—';
++    return ready;
++  }
+   function render() {
+     const r = snapshot;
+-    $('tx-start').disabled = working || !r?.link_enabled || [...active, 'cleanup_unconfirmed', 'unavailable'].includes(r.state);
++    const ready = renderBoard(r);
++    $('tx-start').disabled = working || !ready;
+     $('tx-stop').disabled = working || !r?.run_id || !active.includes(r.state) || r.state === 'stopping';
+     $('tx-atten').disabled = working || r?.state !== 'running' || !r.link_enabled || r.pending_attenuation_mdb != null;
+     const lines = [error, r ? labels[r.state] || '板端状态未知。' : '正在读取板端状态…'];
+@@ -110,10 +152,13 @@
+     if (working) return;
+     const sequence = ++requestSequence;
+     try {
+-      const {data} = await command();
+-      if (sequence === requestSequence) snapshot = data;
++      const {ok, data} = await command();
++      if (sequence === requestSequence) {
++        snapshot = ok ? data : {state: 'unavailable'};
++        lastStatus = ok ? Date.now() : 0;
++      }
+     } catch {
+-      if (sequence === requestSequence) snapshot = {state: 'unavailable'};
++      if (sequence === requestSequence) { snapshot = {state: 'unavailable'}; lastStatus = 0; }
+     }
+     render();
+   }
+@@ -128,6 +173,7 @@
+     finally { working = false; render(); await refresh(); }
+   }
+   $('tx-start').onclick = () => {
++    if (working || !readiness(snapshot).ready) { render(); return; }
+     const attenuation = inputs.attenuation_db, nav = $('tx-nav').value;
+     if (!attenuation.reportValidity()) return;
+     const mdb = Math.round(1000 * attenuation.valueAsNumber);

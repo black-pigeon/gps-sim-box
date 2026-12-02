@@ -5,7 +5,7 @@
 extern "C" {
 #endif
 enum { GNSS_FRAME_INIT=1,GNSS_FRAME_UPDATE=2,
-    GNSS_WIRE_CHANNELS=8,GNSS_WIRE_EVENTS=512,GNSS_WIRE_MAX_BYTES=8876 };
+    GNSS_WIRE_CHANNELS=12,GNSS_WIRE_EVENTS=512,GNSS_WIRE_MAX_BYTES=44+80*GNSS_WIRE_CHANNELS+16*GNSS_WIRE_EVENTS };
 typedef struct { uint8_t slot,svid;gnss_numeric value; } gnss_wire_channel;
 typedef struct { uint64_t sample;uint8_t slot;int8_t sign; } gnss_wire_event;
 typedef struct {

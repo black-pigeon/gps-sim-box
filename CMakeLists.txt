@@ -6,6 +6,11 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 option(GNSS_TESTS "Build and register host tests" ON)
 option(GNSS_RADIO "Build the imported E200 AD9361 control library" ON)
 
+option(E200_WEB12 "Build the E200 12-channel production firmware programs" OFF)
+if(E200_WEB12)
+    add_compile_definitions(E200_WEB12)
+endif()
+
 add_subdirectory(app/gnss)
 add_subdirectory(app/ps)
 
@@ -47,10 +52,13 @@ if(GNSS_TESTS AND NOT CMAKE_CROSSCOMPILING)
         target_link_libraries(test-radio-profile PRIVATE gnss-ad9361)
         target_compile_options(test-radio-profile PRIVATE -Wall -Wextra -Werror -UNDEBUG)
         add_test(NAME e200-radio-profile COMMAND test-radio-profile)
-        add_test(NAME e200-nav-radio-preflight COMMAND ${Python3_EXECUTABLE}
-            ${CMAKE_SOURCE_DIR}/tests/e200_nav_radio_cli.py $<TARGET_FILE:e200-lvds-check>
-            ${CMAKE_SOURCE_DIR}/reference/gps-sdr-sim/brdc0010.22n
-            ${CMAKE_SOURCE_DIR}/scenarios/gps-v4-static.conf)
+        # Web12 no longer supports the legacy --nav-iq bench entry point.
+        if(NOT E200_WEB12)
+            add_test(NAME e200-nav-radio-preflight COMMAND ${Python3_EXECUTABLE}
+                ${CMAKE_SOURCE_DIR}/tests/e200_nav_radio_cli.py $<TARGET_FILE:e200-lvds-check>
+                ${CMAKE_SOURCE_DIR}/reference/gps-sdr-sim/brdc0010.22n
+                ${CMAKE_SOURCE_DIR}/scenarios/gps-v4-static.conf)
+        endif()
     endif()
     add_executable(test-numeric tests/test_numeric.c)
     target_link_libraries(test-numeric PRIVATE gnss-navigation)
@@ -98,9 +106,17 @@ if(GNSS_TESTS AND NOT CMAKE_CROSSCOMPILING)
     target_compile_options(test-e200-web-scene PRIVATE -Wall -Wextra -Werror -UNDEBUG)
     add_test(NAME e200-web-scene COMMAND test-e200-web-scene
         ${CMAKE_SOURCE_DIR}/reference/gps-sdr-sim/brdc0010.22n)
+    if(E200_WEB12)
+        set(e200_scene_cli_profile --web12)
+        add_executable(test-e200-auto-track tests/test_e200_auto_track.c)
+        target_link_libraries(test-e200-auto-track PRIVATE gnss-e200-runtime)
+        target_compile_options(test-e200-auto-track PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+        add_test(NAME e200-auto-track COMMAND test-e200-auto-track
+            ${CMAKE_SOURCE_DIR}/reference/gps-sdr-sim/brdc0010.22n)
+    endif()
     add_test(NAME e200-static-scene COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/e200_scene_cli.py
         $<TARGET_FILE:gnss-ps> ${CMAKE_SOURCE_DIR}/reference/gps-sdr-sim/brdc0010.22n
-        ${CMAKE_SOURCE_DIR}/scenarios/gps-v4-static.conf)
+        ${CMAKE_SOURCE_DIR}/scenarios/gps-v4-static.conf ${e200_scene_cli_profile})
     add_test(NAME e200-tagged-iq COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_SOURCE_DIR}/tests/e200_iq_capture.py ${CMAKE_SOURCE_DIR}/tools/e200/check-v4-iq.py)
     add_test(NAME gnss-ps-verify COMMAND gnss-ps verify

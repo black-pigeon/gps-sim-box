@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://tile.openstreetmap.org; connect-src 'self'; form-action 'none'; base-uri 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>E200 · GPS 产测信号源</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="./leaflet/leaflet.css">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #eef3f8; color: #162c44; font: 16px/1.55 system-ui, sans-serif; }
+  main { width: min(100% - 2rem, 67rem); margin: clamp(1rem, 4vw, 2.5rem) auto; }
+  h1 { margin: 0 0 .4rem; font-size: clamp(1.5rem, 5vw, 2rem); }
+  p { margin: 0 0 1rem; }
+  .note { color: #40536b; }
+  form { padding: clamp(1rem, 4vw, 1.5rem); border-radius: .7rem; background: white; border: 1px solid #d3dfeb; }
+  .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: .85rem; }
+  label { display: block; min-width: 0; font-weight: 550; }
+  input { display: block; width: 100%; min-width: 0; margin-top: .25rem; padding: .55rem; border: 1px solid #889bb0; border-radius: .35rem; background: white; color: inherit; font: inherit; }
+  .actions { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: 1.3rem; }
+  button { padding: .55rem .85rem; border: 1px solid #215a97; border-radius: .35rem; background: white; color: #215a97; font: inherit; font-weight: 600; cursor: pointer; }
+  button:disabled { opacity: .55; cursor: not-allowed; }
+  #tx-start { background: #215a97; color: white; }
+  #tx-board, #tx-card { margin-top: 1rem; padding: 1rem; background: white; border: 1px solid #d3dfeb; border-radius: .7rem; }
+  h2 { margin: 0 0 .65rem; font-size: 1.2rem; }
+  #tx-board dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: .5rem 1rem; margin: 0; }
+  #tx-board dt { font-size: .875rem; color: #40536b; }
+  #tx-board dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  #tx-clock-controls { margin: .8rem 0 0; border: 0; padding: 0; min-width: 0; }
+  #tx-clock-controls[hidden], #tx-clock-input[hidden] { display: none; }
+  #tx-clock-controls .fields { align-items: end; }
+  #tx-clock-controls select { display: block; margin-top: .25rem; max-width: 100%; font: inherit; }
+  #tx-clock-report { margin: .45rem 0 0; }
+  #tx-report { white-space: pre-line; overflow-wrap: anywhere; }
+  .scene-map-panel { margin-block: 1rem; }
+  .map-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem; margin-bottom: .65rem; }
+  .mode-picker { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; }
+  #scene select { max-width: 100%; padding: .38rem .55rem; border: 1px solid #889bb0; border-radius: .35rem; background: white; color: inherit; font: inherit; }
+  #scene-map { height: clamp(17rem, 50vh, 33rem); border: 1px solid #a9bed2; border-radius: .55rem; isolation: isolate;
+    background: repeating-linear-gradient(0deg, transparent 0 31px, #cad8e4 31px 32px), repeating-linear-gradient(90deg, #e7eff6 0 31px, #cad8e4 31px 32px); }
+  #map-status { margin: .55rem 0 0; color: #85471e; }
+  #map-hint { margin: .45rem 0 .7rem; font-size: .925rem; }
+  .scene-pin { display: grid; place-items: center; border-radius: 50%; border: 2px solid white; background: #215a97;
+    color: white; font-size: 13px; font-weight: 700; box-shadow: 0 1px 5px #15324f80; }
+  #track-points { max-height: 10rem; overflow: auto; }
+  #track-points li { padding-block: .25rem; font-variant-numeric: tabular-nums; }
+  #track-points button { padding: .18rem .5rem; margin-inline-start: .65rem; font-size: .88rem; }
+  #track-panel { margin-top: .8rem; }
+  #track-panel p { margin: .45rem 0; }
+  #track-summary[data-valid="false"] { color: #85471e; }
+</style>
+</head>
+<body>
+<main>
+  <h1>E200 · GPS 产测信号源</h1>
+  <p><strong>GPS L1 C/A</strong></p>
+  <p class="note">在地图上选点，配置星历后开始发送。</p>
+  <form id="scene">
+    <h2>场景</h2>
+    <div class="scene-map-panel">
+      <div class="map-toolbar">
+        <div class="mode-picker">
+          <label for="tx-mode">发射模式</label>
+          <select id="tx-mode"><option value="static">静态点</option><option value="track">地图轨迹</option></select>
+        </div>
+        <button type="button" id="map-center">定位到坐标或轨迹</button>
+      </div>
+      <div id="scene-map" role="region" aria-label="WGS‑84 场景地图" aria-describedby="map-hint"></div>
+      <p id="map-status" role="status" hidden></p>
+      <p class="note" id="map-hint">点击地图选择静态点，可拖动图钉微调坐标。</p>
+    </div>
+    <div class="fields">
+      <label>纬度（°）<input name="lat" type="number" min="-90" max="90" step="any" placeholder="-90 至 90" required></label>
+      <label>经度（°）<input name="lon" type="number" min="-180" max="180" step="any" placeholder="-180 至 180" required></label>
+      <label>WGS‑84 椭球高（m）<input name="height_m" type="number" min="-500" max="100000" step="any" value="0" required></label>
+      <label>TX1 衰减（dB）<input name="attenuation_db" type="number" min="30" max="89.75" step="0.25" value="89.75" required></label>
+    </div>
+    <div id="track-panel" hidden>
+      <p class="note">按航段自动计算移动时间。总用时含起点停留 45 秒和末点预留 5 秒。到达末点后保持该位置。</p>
+      <div class="actions"><button type="button" id="track-add">添加输入坐标</button>
+        <button type="button" id="track-undo">撤销一点</button><button type="button" id="track-reset">清空轨迹</button></div>
+      <ol id="track-points"></ol>
+      <p id="track-summary" aria-live="polite"></p>
+    </div>
+    <label for="tx-nav">广播星历</label>
+    <select id="tx-nav"><option value="legacy">brdc0010.22n · 2022-01-01 00:13:42 UTC</option><option value="recent">brdc3330.26n · 2026-11-29 17:29:42 UTC</option></select>
+    <label id="nav-drop">拖入或选择 GPS RINEX 星历<input id="nav-upload" type="file"></label>
+    <p id="nav-report" aria-live="polite"></p>
+  </form>
+  <section id="tx-card" aria-labelledby="tx-title">
+    <h2 id="tx-title">发送</h2>
+    <div class="actions"><button type="button" id="tx-start" disabled>开始发送</button><button type="button" id="tx-atten" disabled>应用 TX1 衰减</button><button type="button" id="tx-stop" disabled>停止发送</button></div>
+    <p id="tx-report" aria-live="polite">正在读取板端状态…</p>
+  </section>
+  <section id="tx-board" aria-labelledby="tx-board-title">
+    <h2 id="tx-board-title">数字 PLL 与 DAC</h2>
+    <dl>
+      <div><dt>外部参考 / 实测频偏</dt><dd id="tx-board-reference">—</dd></div>
+      <div><dt>时钟 DAC</dt><dd id="tx-board-dac">—</dd></div>
+    </dl>
+    <fieldset id="tx-clock-controls" hidden>
+      <legend>晶振控制</legend>
+      <div class="fields">
+        <label for="tx-clock-mode">模式<select id="tx-clock-mode">
+          <option value="manual">手动 DAC</option>
+          <option value="10mhz">外部参考 · 10 MHz</option>
+          <option value="pps">外部参考 · PPS</option>
+        </select></label>
+        <label for="tx-clock-dac" id="tx-clock-input" hidden>DAC 码值（0–65535）
+          <input type="number" id="tx-clock-dac" min="0" max="65535" step="1" required>
+        </label>
+      </div>
+      <div class="actions"><button type="button" id="tx-clock-apply" disabled>应用时钟配置</button></div>
+    </fieldset>
+    <p id="tx-clock-report" role="status">正在读取时钟状态…</p>
+    <p class="note">时钟状态仅作提示。时钟配置在发送空闲时可用。</p>
+  </section>
+</main>
+<script src="./leaflet/leaflet.js" defer></script>
+<script src="./scene-map.js" defer></script>
+<script src="./tx.js" defer></script>
+</body>
+</html>

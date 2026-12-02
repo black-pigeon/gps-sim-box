@@ -212,11 +212,21 @@ int main(int argc,char **argv)
         "       gnss-ps run-scene-v4-nav-capture RINEX CONFIG FRAMES.gps1 IQ.trace\n";
     if(argc==2 && !strcmp(argv[1],"--help")) {fputs(usage,stdout);return 0;}
     if(argc==2 && !strcmp(argv[1],"check-nav-profile")) {
+#ifdef E200_WEB12
+        const uint32_t shell=gnss_e200_ab_nav_shell();
+        if(!shell) {
+            fputs("gnss-ps: A/B navigation requires a supported GPIO or unified register shell\n",stderr);
+            return 1;
+        }
+        printf("A/B navigation shell verified: 0x%08" PRIx32 ", capacity=%u\n",shell,(unsigned)(shell&0xffu));
+        return 0;
+#else
         gnss_error error={0};
         int rc=gnss_e200_v4_nav_profile(&error);
         if(rc) fprintf(stderr,"gnss-ps: %s\n",error.message);
         else puts("Navigation shell verified: 0x474e0002");
         return rc?1:0;
+#endif
     }
     if(argc==6 && !strcmp(argv[1],"run-scene-v4-nav-capture"))
         return static_scene(argv[2],argv[3],2,argv[4],argv[5]);

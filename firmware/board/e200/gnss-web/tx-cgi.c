@@ -19,7 +19,12 @@ int main(void)
 {
     char request[TX_REQUEST_SIZE] = "status", reply[TX_REPLY_SIZE];
     unsigned length = 6;
-    if (strcmp(env("SCRIPT_NAME"), "/cgi-bin/tx") || *env("PATH_INFO") || *env("QUERY_STRING"))
+    bool clock_request = false;
+#ifdef E200_WEB12
+    clock_request = !strcmp(env("QUERY_STRING"), "clock");
+#endif
+    if (strcmp(env("SCRIPT_NAME"), "/cgi-bin/tx") || *env("PATH_INFO") ||
+        (*env("QUERY_STRING") && !clock_request))
         return cgi_json("404 Not Found", "{\"state\":\"invalid_endpoint\"}");
     if (strcmp(env("HTTP_HOST"), E200_WEB_HOST))
         return cgi_json("403 Forbidden", "{\"state\":\"forbidden\"}");
@@ -40,12 +45,15 @@ int main(void)
         struct tx_scene scene;
         const char *id;
         enum tx_command command = tx_parse(copy, &scene, &id);
-        if (command != TX_START && command != TX_STOP && command != TX_ATTEN) goto bad;
+        if (clock_request ? command != TX_CLOCK :
+            (command != TX_START && command != TX_STOP && command != TX_ATTEN)) goto bad;
     } else if (strcmp(env("REQUEST_METHOD"), "GET")) {
         return cgi_json("405 Method Not Allowed", "{\"state\":\"invalid_method\"}");
     }
 
     struct sockaddr_un address = tx_address();
+    if (clock_request)
+        address = (struct sockaddr_un){.sun_family = AF_UNIX, .sun_path = E200_CLOCK_SOCKET};
     int fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
     if (fd < 0) goto unavailable;
     const struct timeval timeout = {.tv_sec = 2};

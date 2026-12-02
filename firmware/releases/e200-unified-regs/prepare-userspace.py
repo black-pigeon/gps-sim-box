@@ -33,15 +33,22 @@ def make(base, dtb, arm, source, out):
     entries = {name: (start, at, end, fields) for name, start, at, end, fields in rootfs._entries(archive)}
     ps = (arm / 'app/ps/gnss-ps').read_bytes()
     radio = (arm / 'app/e200-lvds-check').read_bytes()
-    for elf in (ps, radio):
+    supervisor = (arm / 'app/ps/e200-web-tx-supervisor').read_bytes()
+    cgi = (arm / 'app/ps/e200-web-tx').read_bytes()
+    for elf in (ps, radio, supervisor, cgi):
         check(elf[:6] == b'\x7fELF\x01\x01' and int.from_bytes(elf[18:20], 'little') == 40,
               'expected a 32-bit little-endian ARM executable')
     web = 'usr/lib/e200-gnss-web/'
-    replacements = {
+    www = 'usr/share/e200-gnss-web/'
+    web_src = source / 'firmware/board/e200/gnss-web'
+    executables = {
         'usr/bin/gnss-ps': ps,
         web + 'gnss-ps-diag': ps,
         web + 'e200-lvds-check': radio,
-        web + 'tx-runner': (source / 'firmware/board/e200/gnss-web/tx-runner').read_bytes(),
+        web + 'tx-runner': (web_src / 'tx-runner').read_bytes(),
+        web + 'tx-supervisor': supervisor,
+        www + 'cgi-bin/tx': cgi,
+        'etc/init.d/S60e200-gnss-web': (web_src / 'S60e200-gnss-web').read_bytes(),
         'usr/lib/e200-rf-ab/gnss-ps-diag': ps,
         'usr/lib/e200-rf-ab/e200-lvds-check': radio,
         # The inherited stand-alone bench script uses removed GPIO windows
@@ -51,10 +58,16 @@ def make(base, dtb, arm, source, out):
             b"echo 'Legacy GPIO bench runner; use the unified Web12 navigation service' >&2\n"
             b'exit 2\n'),
     }
+    assets = {www + 'index.html': (web_src / 'index.html').read_bytes(),
+              www + 'tx-session.js': (web_src / 'tx.js').read_bytes()}
+    check(b'id="tx-board-summary"' in assets[www + 'index.html'] and
+          b'tx-board-summary' in assets[www + 'tx-session.js'] and b'"dac_busy"' in supervisor,
+          'apply web-status.patch and rebuild both Web12 executables')
+    replacements = {**executables, **assets}
     for name in replacements:
         fields = entries[name][3]
-        check(stat.S_ISREG(fields[1]) and fields[1] & 0o111 and fields[4] == 1,
-              f'unexpected executable metadata: {name}')
+        check(stat.S_ISREG(fields[1]) and fields[4] == 1 and
+              bool(fields[1] & 0o111) == (name in executables), f'unexpected file metadata: {name}')
     rebuilt = rootfs._replace_files(archive, entries, replacements)
     raw = gzip.decompress(rebuilt)
     revised = {n: (at, f) for n, _, at, _, f in rootfs._entries(raw)}

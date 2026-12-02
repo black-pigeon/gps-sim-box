@@ -1,4 +1,7 @@
 """Exercise the 12-lane CGI and supervisor with a runner in place of the radio."""
+import concurrent.futures
+from pathlib import Path
+import socket
 import subprocess
 import unittest
 from unittest.mock import patch
@@ -12,6 +15,9 @@ class Web12ControlTest(legacy.ResidentTxTest):
         run = subprocess.run
         fake = r'''#!/usr/bin/env python3
 import os, struct, sys
+if sys.argv[1] == 'auto' and sys.argv[-2:] == ['90', '20']:
+    print('E200 WEB TRACK_COVERAGE\nE200 WEB PREFLIGHT', flush=True)
+    raise SystemExit(2)
 print('E200 WEB ATTEN ' + sys.argv[2], flush=True)
 print('E200 WEB ARM', flush=True)
 while value := os.read(0, 4):
@@ -42,6 +48,26 @@ raise SystemExit(1)
         self.assertEqual(self.call(b'stop,' + run_id)[0], 202)
         self.assertEqual(self.wait(lambda d: d['state'] == 'stopped')['cleanup'], 'confirmed')
 
+    def test_clock_timeout_does_not_block_start_or_stop(self):
+        clock_sock = str(self.sock) + '.clock'
+        with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as endpoint:
+            endpoint.bind(clock_sock)
+            self.addCleanup(Path(clock_sock).unlink, missing_ok=True)
+            endpoint.listen(1)
+            endpoint.settimeout(3)
+            with concurrent.futures.ThreadPoolExecutor() as worker:
+                waiting = worker.submit(self.call, method='GET', QUERY_STRING='clock')
+                peer, _ = endpoint.accept()
+                with peer:
+                    self.assertEqual(peer.recv(64), b'status')
+                    self.assertEqual(self.call(b'start-cont,-30,30,20,70000,legacy')[0], 202)
+                    run = self.wait(lambda d: d['state'] == 'running')
+                    self.assertNotIn('clock', run)
+                    self.assertEqual(self.call(b'stop,' + run['run_id'].encode())[0], 202)
+                    self.assertEqual(self.wait(lambda d: d['state'] == 'stopped')['cleanup'], 'confirmed')
+                    self.assertFalse(waiting.done())
+                self.assertEqual(waiting.result()[0], 503)
+
     def test_track_duration_does_not_set_transmit_deadline(self):
         self.assertEqual(self.call(b'track-cont,60,70000,-30,30,20,-30.0001,30,20,uploaded')[0], 202)
         run = self.wait(lambda d: d['state'] == 'running')
@@ -49,6 +75,20 @@ raise SystemExit(1)
                          ('track', None, 60, 'uploaded'))
         self.assertEqual(self.call(b'stop,' + run['run_id'].encode())[0], 202)
         self.assertEqual(self.wait(lambda d: d['state'] == 'stopped')['cleanup'], 'confirmed')
+
+    def test_auto_track_timing_and_coverage_preflight(self):
+        request = (b'track-cont,auto,65000,30.8228226,121.0071971,120,30.8269535,121.0659061,120,'
+                   b'30.8269535,121.0659061,120,30.8151606,121.0638461,120,30.8107341,121.0422164,120,recent')
+        self.assertEqual(self.call(request)[0], 202)
+        run = self.wait(lambda d: d['state'] == 'running')
+        self.assertEqual((run['mode'], run['duration_s'], run['track_duration_s']), ('track', None, 392))
+        self.assertEqual(self.call(b'stop,' + run['run_id'].encode())[0], 202)
+        self.assertEqual(self.wait(lambda d: d['state'] == 'stopped')['cleanup'], 'confirmed')
+        self.assertEqual(self.call(b'track-cont,auto,65000,0,0,20,0,90,20')[0], 202)
+        run = self.wait(lambda d: d['state'] == 'failed')
+        self.assertEqual((run['reason'], run['cleanup'], run['armed']), ('track_coverage', 'not_started', False))
+        self.assertEqual(self.call(b'track-cont,auto,65000,0,0,20,0,0,20')[0], 400)
+        self.assertEqual(self.call(b'track,auto,65000,0,0,20,0,90,20')[0], 400)
 
     def test_five_minute_start_and_attenuation_update_keep_same_run(self):
         self.assertEqual(self.call(b'start,-30,30,20,301,70000')[0], 400)
@@ -72,4 +112,6 @@ def load_tests(loader, tests, pattern):
     return unittest.TestSuite(Web12ControlTest(name) for name in (
         'test_five_minute_start_and_attenuation_update_keep_same_run',
         'test_continuous_start_live_attenuation_and_manual_stop',
-        'test_track_duration_does_not_set_transmit_deadline'))
+        'test_track_duration_does_not_set_transmit_deadline',
+        'test_clock_timeout_does_not_block_start_or_stop',
+        'test_auto_track_timing_and_coverage_preflight'))

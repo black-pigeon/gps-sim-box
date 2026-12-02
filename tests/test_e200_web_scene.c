@@ -6,6 +6,11 @@
 int main(int argc,char **argv)
 {
     assert(argc==2);
+#ifdef E200_WEB12
+    const unsigned tx_limit=12,shenzhen_channels=11,week_channels=10,max_duration_seconds=300;
+#else
+    const unsigned tx_limit=8,shenzhen_channels=8,week_channels=8,max_duration_seconds=120;
+#endif
     gnss_scene *scene=NULL;
     gnss_scene_config settings;
     gnss_scene_info info;
@@ -22,7 +27,7 @@ int main(int argc,char **argv)
     assert(gnss_e200_web_scene_open(argv[1],0,0,0,61,&scene,&settings,&error));
     assert(!gnss_e200_web_tx_scene_open(argv[1],-33.8688,151.2093,25,120,&scene,&settings,&error));
     assert(settings.start.week==2190 && settings.start.tow==519240);
-    assert(settings.duration_ms==120000 && settings.max_channels>=4 && settings.max_channels<=8);
+    assert(settings.duration_ms==120000 && settings.max_channels>=4 && settings.max_channels<=tx_limit);
     assert(!gnss_scene_get_info(scene,&info,&error) && info.sample_count==921600000);
     gnss_scene_epoch nominal;
     assert(!gnss_scene_epoch_at(scene,0,&nominal,&error));
@@ -62,7 +67,7 @@ int main(int argc,char **argv)
     assert(nominal.channel[0].range.ionosphere_m==0 && nominal.channel[0].range.troposphere_m==0);
     gnss_scene_free(scene);
     assert(gnss_e200_web_tx_open_profile(argv[1],&site,1,120,4,&scene,&settings,&error));
-    assert(gnss_e200_web_tx_scene_open(argv[1],0,0,0,121,&scene,&settings,&error));
+    assert(gnss_e200_web_tx_scene_open(argv[1],-33.8688,151.2093,25,max_duration_seconds+1,&scene,&settings,&error));
 
     const gnss_e200_web_waypoint shenzhen={22.54,114.06,20};
     gnss_scene_info legacy,early;
@@ -73,7 +78,7 @@ int main(int argc,char **argv)
         GNSS_WEB_GPS_START_LNAV_LEAD12,&scene,&settings,&error));
     assert(settings.start.week==2190 && settings.start.tow==519228);
     assert(!gnss_scene_get_info(scene,&early,&error) && early.sample_count==legacy.sample_count);
-    assert(early.channels==legacy.channels && early.channels==8);
+    assert(early.channels==legacy.channels && early.channels==shenzhen_channels);
     assert(!gnss_scene_epoch_at(scene,13ULL*7680000,&nominal,&error));
     assert(nominal.receive_time.tow==519241);
     for(unsigned i=0;i<early.channels;++i) {
@@ -97,7 +102,7 @@ int main(int argc,char **argv)
             GNSS_PROPAGATION_NOMINAL,week_profiles[j],&scene,&settings,&error));
         assert(settings.start.week==2190 && settings.start.tow==week_tows[j]);
         assert(settings.navigation.page_policy==GNSS_LNAV_PAGES_WEEK_ALIGNED);
-        assert(!gnss_scene_get_info(scene,&info,&error) && info.channels==8);
+        assert(!gnss_scene_get_info(scene,&info,&error) && info.channels==week_channels);
         for(unsigned k=0;k<info.channels;++k) assert(info.first_page[k]==page_first[j]);
         gnss_scene_free(scene);
     }
@@ -107,13 +112,15 @@ int main(int argc,char **argv)
         GNSS_WEB_GPS_START_LNAV_LEAD12,&scene,&settings,&error));
     assert(gnss_e200_web_tx_track_open(argv[1],path,3,49,&scene,&settings,&error));
     assert(!gnss_e200_web_tx_track_open(argv[1],path,3,120,&scene,&settings,&error));
+    assert(!gnss_scene_get_info(scene,&info,&error));
     gnss_scene_epoch start, hold, moving, end;
     assert(!gnss_scene_epoch_at(scene,0,&start,&error));
     assert(!gnss_scene_epoch_at(scene,45ULL*7680000,&hold,&error));
     assert(!gnss_scene_epoch_at(scene,65ULL*7680000,&moving,&error));
     assert(!gnss_scene_epoch_at(scene,119ULL*7680000,&end,&error));
     assert(start.channels==end.channels && start.channel[0].svid==moving.channel[0].svid);
-    gnss_scene_wire_config config={.generation=1,.amplitudes={.1,.1,.1,.1,.1,.1,.1,.1}};
+    gnss_scene_wire_config config={.generation=1};
+    for(unsigned i=0;i<info.channels;++i) config.amplitudes[i]=.1;
     gnss_wire_frame f;
     for (uint64_t first=0; first<info.sample_count; first+=768000) {
         assert(!gnss_scene_wire_frame(scene,&config,first,768000,&f,&error));

@@ -1,0 +1,71 @@
+#!/bin/sh
+
+httpd=/usr/lib/e200-gnss-web/httpd
+webroot=/usr/share/e200-gnss-web
+bind=192.168.3.122:8080
+pid=/var/run/e200-gnss-web.pid
+supervisor=/usr/lib/e200-gnss-web/tx-supervisor
+tx_pid=/var/run/e200-gnss-tx.pid
+clock_service=/usr/lib/e200-gnss-web/clock-service
+clock_pid=/var/run/e200-gnss-clock.pid
+runtime=/run/e200-gnss-tx
+
+start_tx() {
+    [ -x "$supervisor" ] || return 0
+    # Serve the board diagnostics even when the FPGA is not ready. The TX
+    # runner still verifies the profile before it can touch the radio.
+    mkdir -p "$runtime" && chown root:www-data "$runtime" && chmod 0710 "$runtime" || return 1
+    start-stop-daemon -S -q -o -b -m -p "$tx_pid" -x "$supervisor"
+}
+
+stop_tx() {
+    [ -x "$supervisor" ] || return 0
+    start-stop-daemon -K -q -o -p "$tx_pid" -x "$supervisor" || return 1
+    for attempt in 1 2 3 4 5 6 7 8 9 10; do
+        if ! start-stop-daemon -K -q -t -p "$tx_pid" -x "$supervisor"; then
+            rm -f "$tx_pid"
+            return
+        fi
+        sleep 1
+    done
+    echo 'E200 GNSS Web: TX supervisor did not stop' >&2
+    return 1
+}
+
+start() {
+    echo "Starting E200 GNSS Web on $bind"
+    mkdir -p /run/e200-gnss-ephemeris && chown root:www-data /run/e200-gnss-ephemeris &&
+        chmod 0770 /run/e200-gnss-ephemeris || return 1
+    start_tx || return 1
+    if ! start-stop-daemon -S -q -o -b -m -p "$clock_pid" -x "$clock_service"; then
+        echo 'E200 GNSS Web: clock service unavailable' >&2
+    fi
+    start-stop-daemon -S -q -o -b -m -p "$pid" -x "$httpd" -c www-data -- \
+        -f -p "$bind" -h "$webroot" -c /dev/null
+}
+
+stop() {
+    start-stop-daemon -K -q -o -p "$pid" -x "$httpd" || return 1
+    for attempt in 1 2 3; do
+        if ! start-stop-daemon -K -q -t -p "$pid" -x "$httpd"; then
+            rm -f "$pid"
+            start-stop-daemon -K -q -o -p "$clock_pid" -x "$clock_service" || :
+            rm -f "$clock_pid"
+            stop_tx
+            return
+        fi
+        sleep 1
+    done
+    echo 'E200 GNSS Web: service did not stop' >&2
+    return 1
+}
+
+case "$1" in
+    start) start ;;
+    stop) stop ;;
+    restart)
+        stop || exit 1
+        start
+        ;;
+    *) echo "Usage: $0 {start|stop|restart}" >&2; exit 1 ;;
+esac

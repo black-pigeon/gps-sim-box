@@ -41,14 +41,14 @@ int gnss_wire_validate(const gnss_wire_frame *f,gnss_error *error)
 {
     if(!f || (f->kind!=GNSS_FRAME_INIT && f->kind!=GNSS_FRAME_UPDATE)
        || !f->generation || f->sample_rate_hz<4000000 || f->sample_rate_hz>100000000
-       || f->channel_count<1 || f->channel_count>8 || f->event_count>512
+       || f->channel_count<1 || f->channel_count>GNSS_WIRE_CHANNELS || f->event_count>512
        || f->event_count<f->channel_count || f->end_sample<=f->apply_sample
        || f->end_sample-f->apply_sample>f->sample_rate_hz/10)
         return gnss_fail(error,GNSS_E_FORMAT,0,"Invalid GPS frame header/window");
     unsigned mask=0,initial=0;uint32_t prns=0;
     for(unsigned k=0;k<f->channel_count;++k) {
         const gnss_wire_channel *c=&f->channel[k];
-        if(c->slot>=8 || c->svid<1 || c->svid>32 || (mask&(1u<<c->slot))
+        if(c->slot>=GNSS_WIRE_CHANNELS || c->svid<1 || c->svid>32 || (mask&(1u<<c->slot))
            || (prns&(1u<<(c->svid-1))) || (k && c->slot<=f->channel[k-1].slot))
             return gnss_fail(error,GNSS_E_FORMAT,0,"Invalid/duplicate GPS channel");
         int rc=gnss_numeric_validate(&c->value,error);if(rc) return rc;
@@ -61,7 +61,7 @@ int gnss_wire_validate(const gnss_wire_frame *f,gnss_error *error)
     }
     for(unsigned k=0;k<f->event_count;++k) {
         const gnss_wire_event *v=&f->event[k];
-        if(v->slot>=8 || !(mask&(1u<<v->slot)) || (v->sign!=1 && v->sign!=-1)
+        if(v->slot>=GNSS_WIRE_CHANNELS || !(mask&(1u<<v->slot)) || (v->sign!=1 && v->sign!=-1)
            || v->sample<f->apply_sample || v->sample>=f->end_sample
            || (k && (v->sample<f->event[k-1].sample ||
                (v->sample==f->event[k-1].sample && v->slot<=f->event[k-1].slot))))
@@ -108,7 +108,7 @@ int gnss_wire_decode(const uint8_t *b,size_t n,gnss_wire_frame *out,gnss_error *
     gnss_wire_frame f={.kind=(uint16_t)get(b+6,2),.sample_rate_hz=(uint32_t)get(b+12,4),
         .generation=(uint32_t)get(b+16,4),.channel_count=(uint16_t)get(b+20,2),.event_count=(uint16_t)get(b+22,2),
         .apply_sample=get(b+24,8),.end_sample=get(b+32,8)};
-    if(f.channel_count>8 || f.event_count>512 || n!=44+80*(size_t)f.channel_count+16*(size_t)f.event_count)
+    if(f.channel_count>GNSS_WIRE_CHANNELS || f.event_count>512 || n!=44+80*(size_t)f.channel_count+16*(size_t)f.event_count)
         return gnss_fail(error,GNSS_E_FORMAT,0,"Wire counts disagree with length");
     for(unsigned k=0;k<f.channel_count;++k) {
         const uint8_t *p=b+40+80*k;gnss_wire_channel *c=&f.channel[k];gnss_numeric *v=&c->value;

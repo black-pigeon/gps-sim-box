@@ -77,7 +77,7 @@ int gnss_ps_stream_service(gnss_ps_stream *s,unsigned pending,gnss_ps_submit_fn 
             if(rc) {observe(s,GNSS_PS_FRAME_RESULT,rc);return rc;}
         }
         observe(s,GNSS_PS_SUBMIT,0);
-        rc=submit(context,s->bytes,s->cached_length,count==total-s->next,error);
+        rc=submit(context,s->bytes,s->cached_length,!s->scene->config.continuous && count==total-s->next,error);
         observe(s,GNSS_PS_FRAME_RESULT,rc);
         if(rc) return rc;
         s->cached_length=0;s->next+=count;++s->frames;
