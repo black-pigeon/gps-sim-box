@@ -15,7 +15,7 @@
 #define E200_CLOCK_SOCKET E200_TX_SOCKET ".clock"
 #define TX_REQUEST_SIZE 1600
 #define TX_MAX_POINTS 16
-#define TX_REPLY_SIZE 1280
+#define TX_REPLY_SIZE 2048 /* Status plus all 16 waypoint triples at full double precision. */
 #ifdef E200_WEB12
 #define E200_TX_ATTEN_MIN 30000u
 #define E200_TX_MAX_SECONDS 300u

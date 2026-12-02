@@ -90,6 +90,26 @@ raise SystemExit(1)
         self.assertEqual(self.call(b'track-cont,auto,65000,0,0,20,0,0,20')[0], 400)
         self.assertEqual(self.call(b'track,auto,65000,0,0,20,0,90,20')[0], 400)
 
+    def test_status_preserves_all_sixteen_waypoints_for_a_new_client(self):
+        # Long, valid double encodings exercise the size of the status datagram as
+        # well as exact order and height. This worker is entirely simulated.
+        points = [[-1.2345678901234567e-300, -2.3456789012345678e-300, -3.4567890123456789e-300]
+                  for _ in range(15)] + [[-33.867412345678901, 151.20941234567891, 24.987654321098765]]
+        coordinates = ','.join(format(x, '.17g') for point in points for x in point)
+        request = f'track-cont,60,65000,{coordinates},recent'.encode()
+        code, receipt = self.call(request)
+        self.assertEqual(code, 202)
+        self.assertEqual(receipt.get('waypoints'), points)
+        run = self.wait(lambda d: d['state'] == 'running')
+        self.assertEqual((run['run_id'], run['points'], run.get('waypoints')),
+                         (receipt['run_id'], 16, points))
+        code, status = self.call(method='GET')
+        self.assertEqual(code, 200)
+        self.assertEqual((status['run_id'], status['state'], status.get('waypoints')),
+                         (receipt['run_id'], 'running', points))
+        self.assertEqual(self.call(b'stop,' + run['run_id'].encode())[0], 202)
+        self.assertEqual(self.wait(lambda d: d['state'] == 'stopped')['cleanup'], 'confirmed')
+
     def test_five_minute_start_and_attenuation_update_keep_same_run(self):
         self.assertEqual(self.call(b'start,-30,30,20,301,70000')[0], 400)
         self.assertEqual(self.call(b'start,-30,30,20,300,70000')[0], 202)
@@ -114,4 +134,5 @@ def load_tests(loader, tests, pattern):
         'test_continuous_start_live_attenuation_and_manual_stop',
         'test_track_duration_does_not_set_transmit_deadline',
         'test_clock_timeout_does_not_block_start_or_stop',
-        'test_auto_track_timing_and_coverage_preflight'))
+        'test_auto_track_timing_and_coverage_preflight',
+        'test_status_preserves_all_sixteen_waypoints_for_a_new_client'))

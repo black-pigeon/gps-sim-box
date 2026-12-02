@@ -55,7 +55,7 @@ test('unlocked, missing, and stalled clock status is advisory while starting and
   assert.equal(element('tx-start').disabled, false);
 });
 
-function sceneFixture(withLeaflet = true) {
+function sceneFixture(withLeaflet = true, board = {}) {
   const elements = new Map();
   const element = (id) => {
     if (!elements.has(id)) elements.set(id, {value: '', children: [], handlers: {},
@@ -75,11 +75,11 @@ function sceneFixture(withLeaflet = true) {
   inputs.attenuation_db.value = '65';
   element('tx-mode').value = 'static';
   element('tx-nav').value = 'recent';
-  const commands = [];
+  const commands = [], timers = [], fits = [];
   const map = {
     events: {}, on(event, fn) { this.events[event] = fn; return this; },
     getCenter: () => ({lat: 30, lng: 145}), setView() { return this; },
-    getZoom: () => 4, fitBounds() {},
+    getZoom: () => 4, fitBounds(points) { fits.push(points); },
   };
   const group = {layers: [], addTo() { return this; }, clearLayers() { this.layers = []; }};
   const tiles = {events: {}, on(event, fn) { this.events[event] = fn; return this; }, addTo() { return this; }};
@@ -89,10 +89,13 @@ function sceneFixture(withLeaflet = true) {
     fetch: async (path, options) => {
       if (path.endsWith('/nav')) return response({state: 'empty'});
       if (path.endsWith('?clock')) return response({state: 'unavailable'});
-      if (options.body) commands.push(options.body);
-      return response({state: 'idle', link_enabled: true, min_attenuation_mdb: 30000});
+      if (options.method === 'POST') {
+        commands.push(options.body);
+        if (options.body.startsWith('stop,')) board.tx = {...board.tx, state: 'stopped'};
+      }
+      return response(board.tx || {state: 'idle', link_enabled: true, min_attenuation_mdb: 30000});
     },
-    setTimeout() {}, clearTimeout() {},
+    setTimeout: (callback, delay) => { if (delay === 1000) timers.push(callback); }, clearTimeout() {},
   };
   if (withLeaflet) env.L = {
     map: () => map, tileLayer: () => tiles, layerGroup: () => group,
@@ -107,7 +110,7 @@ function sceneFixture(withLeaflet = true) {
   const folder = join(__dirname, '../firmware/board/e200/gnss-web/production');
   const mapScript = readFileSync(join(folder, 'scene-map.js'), 'utf8');
   runInNewContext(`${mapScript}\n${script}`, env);
-  return {element, inputs, map, group, tiles, commands};
+  return {element, inputs, map, group, tiles, commands, timers, fits};
 }
 
 const flush = () => new Promise(setImmediate);
@@ -165,4 +168,64 @@ test('manually entered coordinates can build a route without Leaflet', () => {
   }
   assert.equal(element('track-points').children.length, 2);
   assert.match(element('track-summary').textContent, /实际移动 7 秒/);
+});
+
+
+test('a refreshed page restores the board’s running route without starting another run', async () => {
+  const waypoints = [[30.8228226, 121.0071971, 120], [30.8269535, 121.0659061, 132.5],
+    [30.8269535, 121.0659061, 132.5], [30.8107341, 121.0422164, -10]];
+  const runId = '1234567890abcdef';
+  const board = {tx: {state: 'running', mode: 'track', points: waypoints.length, waypoints, run_id: runId,
+    continuous: true, link_enabled: true, min_attenuation_mdb: 30000}};
+  // Each fresh browser context has an empty client-side draft and no previous start request.
+  const firstPage = sceneFixture(true, board), refreshed = sceneFixture(true, board);
+  await flush();
+  const {element, group, commands, timers, fits} = refreshed;
+  const list = element('track-points');
+  const rowText = (point) => `${point[0].toFixed(7)}°, ${point[1].toFixed(7)}° · ${point[2]} m`;
+  for (const page of [firstPage, refreshed]) {
+    assert.equal(page.element('tx-mode').value, 'track');
+    assert.deepEqual(page.element('track-points').children.map(row => row.children[0].textContent), waypoints.map(rowText));
+    assert.match(page.element('tx-report').textContent, /1234567890abcdef/);
+    assert.deepEqual(page.commands, []);
+  }
+  assert.equal(element('track-panel').hidden, false);
+  assert.equal(element('tx-start').disabled, true);
+  assert.equal(element('tx-stop').disabled, false);
+  const points = waypoints.map(point => point.slice(0, 2));
+  assert.deepEqual(JSON.parse(JSON.stringify(group.layers[0].points)), points);
+  assert.deepEqual(JSON.parse(JSON.stringify(fits)), [points]);
+  assert.equal(group.layers.length, waypoints.length + 1);
+  assert.ok(group.layers.slice(1).every(marker => !marker.opts.draggable));
+  assert.equal(element('tx-mode').disabled, true);
+  assert.equal(list.children[1].children[1].disabled, true);
+  mapClick(refreshed, 31, 122);
+  assert.equal(list.children.length, waypoints.length);
+  await timers.shift()();
+  assert.equal(fits.length, 1, 'the same run does not refit the map on each poll');
+  assert.deepEqual(commands, []);
+
+  element('tx-stop').onclick();
+  await flush();
+  assert.deepEqual(commands, [`stop,${runId}`]);
+  assert.equal(element('tx-stop').disabled, true);
+  assert.equal(element('tx-mode').disabled, false);
+  assert.equal(list.children.length, waypoints.length, 'the stopped route remains available to edit');
+  list.children[1].children[1].onclick();
+  await timers.shift()();
+  assert.equal(list.children.length, waypoints.length - 1, 'idle polling does not overwrite edits');
+});
+
+test('an older status without waypoints does not invent a route or disable stop', async () => {
+  const board = {tx: {state: 'running', mode: 'track', points: 3, run_id: '0123456789abcdef',
+    continuous: true, link_enabled: true, min_attenuation_mdb: 30000}};
+  const {element, commands, timers} = sceneFixture(false, board);
+  await flush();
+  assert.equal(element('tx-stop').disabled, false);
+  assert.equal(element('track-points').children.length, 0);
+  assert.deepEqual(commands, []);
+  // A complete subsequent status (even for the same ID) restores the route without Leaflet.
+  board.tx = {...board.tx, waypoints: [[30, 121, 0], [30.005, 121, 10], [30.009, 121, 0]]};
+  await timers.shift()();
+  assert.equal(element('track-points').children.length, 3);
 });

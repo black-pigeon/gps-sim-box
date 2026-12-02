@@ -327,7 +327,7 @@ static void request(int fd, char *text)
         if (job.readback) snprintf(attenuation, sizeof(attenuation), "%u", job.scene.attenuation);
         n = snprintf(reply, sizeof(reply), "%c{\"state\":\"%s\",\"reason\":\"%s\",\"cleanup\":\"%s\","
             "\"run_id\":\"%s\",\"armed\":%s,\"drained\":%s,\"lat\":%.17g,\"lon\":%.17g,\"height_m\":%.17g,"
-            "\"link_enabled\":%s,\"min_attenuation_mdb\":%u,\"mode\":\"%s\",\"points\":%u,\"end_lat\":%.17g,\"end_lon\":%.17g,\"continuous\":%s,\"duration_s\":%s,\"track_duration_s\":%u,\"nav\":\"%s\",\"attenuation_mdb\":%u,\"attenuation_readback_mdb\":%s,\"pending_attenuation_mdb\":%s}",
+            "\"link_enabled\":%s,\"min_attenuation_mdb\":%u,\"mode\":\"%s\",\"points\":%u,\"end_lat\":%.17g,\"end_lon\":%.17g,\"continuous\":%s,\"duration_s\":%s,\"track_duration_s\":%u,\"nav\":\"%s\",\"attenuation_mdb\":%u,\"attenuation_readback_mdb\":%s,\"pending_attenuation_mdb\":%s",
             code, job.state, job.reason, job.cleanup, job.id, job.armed?"true":"false", job.drained?"true":"false",
             job.scene.point[0].lat, job.scene.point[0].lon, job.scene.point[0].height,
             enabled?"true":"false", floor,
@@ -337,6 +337,24 @@ static void request(int fd, char *text)
             job.scene.continuous ? "true" : "false", duration, job.scene.points > 1 ? job.scene.seconds : 0,
             job.scene.nav == TX_NAV_UPLOADED ? "uploaded" : job.scene.nav == TX_NAV_RECENT ? "recent" : "legacy",
             job.scene.attenuation, attenuation, pending);
+        if (n < 0 || (size_t)n >= sizeof(reply)) return;
+        if (job.scene.points > 1) {
+            static const char key[] = ",\"waypoints\":[";
+            if (sizeof(key) > sizeof(reply) - (size_t)n) return;
+            memcpy(reply + n, key, sizeof(key) - 1);
+            n += sizeof(key) - 1;
+            for (unsigned i = 0; i < job.scene.points; ++i) {
+                const struct tx_point *point = &job.scene.point[i];
+                size_t remaining = sizeof(reply) - (size_t)n;
+                int written = snprintf(reply + n, remaining, "%s[%.17g,%.17g,%.17g]",
+                    i ? "," : "", point->lat, point->lon, point->height);
+                if (written < 0 || (size_t)written >= remaining) return;
+                n += written;
+            }
+            reply[n++] = ']';
+        }
+        if ((size_t)n + 1 >= sizeof(reply)) return;
+        reply[n++] = '}';
     }
     if (n > 0 && (size_t)n < sizeof(reply)) (void)send(fd, reply, (size_t)n, MSG_NOSIGNAL);
 }

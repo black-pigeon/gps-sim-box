@@ -5,6 +5,7 @@ function mountE200SceneMap($, onChange) {
   const mode = $('tx-mode');
   const route = [];
   const maxPoints = 16;
+  let trackLocked = false;
   const leaflet = globalThis.L;
   const map = leaflet?.map('scene-map', {minZoom: 2, maxZoom: 19, doubleClickZoom: false, attributionControl: true})
     .setView([34, 112], 4);
@@ -102,8 +103,9 @@ function mountE200SceneMap($, onChange) {
       if (points.length > 1) leaflet.polyline(points, {color: '#215a97', weight: 4, interactive: false}).addTo(markers);
       points.forEach((point, i) => {
         const icon = leaflet.divIcon({className: 'scene-pin', html: String(i + 1), iconSize: [28, 28], iconAnchor: [14, 14]});
-        const marker = leaflet.marker(point, {icon, draggable: true, title: `航点 ${i + 1}`}).addTo(markers);
+        const marker = leaflet.marker(point, {icon, draggable: !trackLocked, title: `航点 ${i + 1}`}).addTo(markers);
         marker.on('dragend', () => {
+          if (trackLocked) return;
           route[i] = [...selectedPosition(marker.getLatLng()), route[i][2]];
           render();
         });
@@ -125,17 +127,20 @@ function mountE200SceneMap($, onChange) {
   function render() {
     const isTrack = mode.value === 'track';
     $('track-panel').hidden = !isTrack;
-    $('map-hint').textContent = isTrack ? '点击地图添加航点，可拖动图钉调整位置。' : '点击地图选择静态点，可拖动图钉微调坐标。';
+    mode.disabled = inputs.lat.disabled = inputs.lon.disabled = inputs.height_m.disabled = trackLocked;
+    $('map-hint').textContent = trackLocked ? '正在显示板端轨迹，停止发送后可编辑。' :
+      isTrack ? '点击地图添加航点，可拖动图钉调整位置。' : '点击地图选择静态点，可拖动图钉微调坐标。';
     $('map-center').disabled = !map || (!validCoordinates() && !(isTrack && route.length));
-    $('track-add').disabled = route.length >= maxPoints;
-    $('track-undo').disabled = $('track-reset').disabled = !route.length;
+    $('track-add').disabled = trackLocked || route.length >= maxPoints;
+    $('track-undo').disabled = $('track-reset').disabled = trackLocked || !route.length;
     $('track-points').replaceChildren(...route.map(([lat, lon, height], i) => {
       const row = document.createElement('li'), coords = document.createElement('span'), remove = document.createElement('button');
       coords.textContent = `${lat.toFixed(7)}°, ${lon.toFixed(7)}° · ${height} m`;
       remove.type = 'button';
       remove.textContent = '删除';
       remove.setAttribute?.('aria-label', `删除航点 ${i + 1}`);
-      remove.onclick = () => { route.splice(i, 1); render(); };
+      remove.disabled = trackLocked;
+      remove.onclick = () => { if (!trackLocked) { route.splice(i, 1); render(); } };
       row.append(coords, remove);
       return row;
     }));
@@ -144,12 +149,13 @@ function mountE200SceneMap($, onChange) {
   }
 
   function add(point) {
-    if (!point || route.length >= maxPoints) return;
+    if (trackLocked || !point || route.length >= maxPoints) return;
     route.push(point);
     render();
   }
 
   map?.on('click', ({latlng}) => {
+    if (trackLocked) return;
     if (mode.value !== 'track') { putStatic(latlng); return; }
     if (inputs.height_m.reportValidity()) add([...selectedPosition(latlng), inputs.height_m.valueAsNumber]);
   });
@@ -157,10 +163,13 @@ function mountE200SceneMap($, onChange) {
   mode.addEventListener('change', render);
   inputs.lat.addEventListener('input', render);
   inputs.lon.addEventListener('input', render);
+  function fitTrack() {
+    if (map) map.fitBounds(leaflet.latLngBounds(trackPositions()), {padding: [35, 35], maxZoom: 17});
+  }
   $('map-center').onclick = () => {
     if (!map) return;
     if (mode.value === 'track' && route.length > 1) {
-      map.fitBounds(leaflet.latLngBounds(trackPositions()), {padding: [35, 35], maxZoom: 17});
+      fitTrack();
       return;
     }
     const point = mode.value === 'track' && route[0] ? route[0] :
@@ -168,9 +177,23 @@ function mountE200SceneMap($, onChange) {
     if (point) map.setView(displayPosition(point[0], point[1], map.getCenter().lng), Math.max(16, map.getZoom()));
   };
   $('track-add').onclick = () => add(readStatic());
-  $('track-undo').onclick = () => { route.pop(); render(); };
-  $('track-reset').onclick = () => { route.length = 0; render(); };
+  $('track-undo').onclick = () => { if (!trackLocked) { route.pop(); render(); } };
+  $('track-reset').onclick = () => { if (!trackLocked) { route.length = 0; render(); } };
 
-  return {render, readStatic, ready: () => mode.value !== 'track' || preflight().ok,
+  function showActiveTrack(waypoints, count) {
+    if (!Array.isArray(waypoints) || waypoints.length !== count || count < 2 || count > maxPoints ||
+        !waypoints.every(point => Array.isArray(point) && point.length === 3 && point.every(Number.isFinite) &&
+          Math.abs(point[0]) <= 90 && Math.abs(point[1]) <= 180 && point[2] >= -500 && point[2] <= 100000)) return false;
+    route.splice(0, route.length, ...waypoints.map(point => point.slice()));
+    mode.value = 'track';
+    trackLocked = true;
+    render();
+    fitTrack();
+    return true;
+  }
+
+  function unlockTrack() { trackLocked = false; render(); }
+
+  return {render, readStatic, showActiveTrack, unlockTrack, ready: () => mode.value !== 'track' || preflight().ok,
     readTrack: () => preflight().ok ? route : null};
 }

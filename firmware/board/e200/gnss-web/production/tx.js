@@ -3,7 +3,7 @@
   const $ = (id) => document.getElementById(id);
   const inputs = $('scene').elements;
   let snapshot = null, working = false, error = '', requestSequence = 0;
-  let txAvailable = false;
+  let txAvailable = false, restoredTrackId = null;
   let clockState = null, clockDraft = false, clockWorking = false, clockNotice = '';
   const active = ['accepted', 'running', 'draining', 'stopping'];
   const labels = {idle: '空闲，未启动发射。', accepted: '配置已接受，等待板端启动。',
@@ -106,6 +106,17 @@
       return {ok: response.ok, data: await response.json()};
     } finally { clearTimeout(timeout); }
   }
+  function updateSnapshot(data) {
+    snapshot = data;
+    const trackId = data.mode === 'track' && active.includes(data.state) ? data.run_id : null;
+    // Routes are immutable for a run. Refit only when first seeing it, never on each poll.
+    if (trackId && trackId === restoredTrackId) return;
+    if (trackId && sceneMap.showActiveTrack(data.waypoints, data.points)) restoredTrackId = trackId;
+    else if (restoredTrackId) {
+      restoredTrackId = null;
+      sceneMap.unlockTrack();
+    }
+  }
   async function refresh() {
     if (working) return;
     const sequence = ++requestSequence;
@@ -113,7 +124,7 @@
       const {ok, data} = await command();
       if (sequence === requestSequence) {
         txAvailable = ok;
-        if (ok) snapshot = data;
+        if (ok) updateSnapshot(data);
         else if (!snapshot) snapshot = {state: 'unavailable'};
       }
     } catch {
@@ -129,7 +140,7 @@
     working = true; ++requestSequence; error = ''; render();
     try {
       const {ok, data} = await command(body);
-      if (ok) snapshot = data;
+      if (ok) updateSnapshot(data);
       else error = labels[data.state] || '板端未接受请求，请检查输入。';
     } catch { error = '请求回执未收到。不会自动重试，请以板端状态为准。'; }
     finally { working = false; render(); await refresh(); }
