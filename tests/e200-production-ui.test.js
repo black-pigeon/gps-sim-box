@@ -88,6 +88,8 @@ function sceneFixture(withLeaflet = true, board = {}) {
     document: {getElementById: element, createElement: () => element(Symbol())}, AbortController,
     fetch: async (path, options) => {
       if (path.endsWith('/nav')) return response({state: 'empty'});
+      if (path.endsWith('/nav?b1i')) return response({state: board.b1iReady ? 'ready' : 'empty', auto_time: board.autoTime});
+      if (path.includes('/nav?b1i,')) return response(board.preview || {track_duration_s: 372, state: 'ready', bdt_week: 1090, bdt_sow: 335400.5, channels: 8, revision: '0123456789abcdef0123456789abcdef'});
       if (path.endsWith('?clock')) return response({state: 'unavailable'});
       if (options.method === 'POST') {
         commands.push(options.body);
@@ -95,7 +97,7 @@ function sceneFixture(withLeaflet = true, board = {}) {
       }
       return response(board.tx || {state: 'idle', link_enabled: true, min_attenuation_mdb: 30000});
     },
-    setTimeout: (callback, delay) => { if (delay === 1000) timers.push(callback); }, clearTimeout() {},
+    setTimeout: (callback, delay) => { if (delay === 1000) timers.push(callback); else if (delay === 250) setImmediate(callback); }, clearTimeout() {},
   };
   if (withLeaflet) env.L = {
     map: () => map, tileLayer: () => tiles, layerGroup: () => group,
@@ -115,6 +117,116 @@ function sceneFixture(withLeaflet = true, board = {}) {
 
 const flush = () => new Promise(setImmediate);
 const mapClick = ({map}, lat, lng) => map.events.click({latlng: {lat, lng}});
+
+test('B1I defaults to built-in navigation and requires a successful static preview', async () => {
+  const fixture = sceneFixture();
+  const {element, commands} = fixture;
+  await flush();
+  element('tx-signal').value = 'b1i';
+  element('tx-signal').onchange();
+  assert.equal(element('tx-mode').disabled, false);
+  mapClick(fixture, 31, 121);
+  assert.equal(element('tx-start').disabled, true);
+  element('tx-start').onclick();
+  assert.deepEqual(commands, []);
+  await flush();
+  element('tx-start').onclick();
+  await flush();
+  assert.deepEqual(commands, ['start-b1i-builtin,31,121,20,65000,0123456789abcdef0123456789abcdef']);
+});
+
+test('switching B1I sources invalidates the previous preview, even for the same point', async () => {
+  const fixture = sceneFixture(true, {b1iReady: true, autoTime: true});
+  const {element, commands} = fixture;
+  await flush();
+  element('tx-signal').value = 'b1i';
+  element('tx-signal').onchange();
+  mapClick(fixture, 31, 121);
+  await flush();
+  assert.equal(element('tx-start').disabled, false);
+  element('b1i-source').value = 'upload';
+  element('b1i-source').onchange();
+  assert.equal(element('tx-start').disabled, true);
+  element('tx-start').onclick();
+  assert.deepEqual(commands, []);
+  await flush();
+  element('tx-start').onclick();
+  await flush();
+  assert.deepEqual(commands, ['start-b1i-auto,31,121,20,65000,0123456789abcdef0123456789abcdef']);
+});
+
+test('refreshing a running B1I session restores its selected mode and location without restarting', async () => {
+  const board = {tx: {state: 'running', mode: 'static', signal: 'b1i', lat: 31, lon: 121,
+    height_m: 20, run_id: '0123456789abcdef', link_enabled: true}};
+  const {element, inputs, commands} = sceneFixture(true, board);
+  await flush();
+  assert.equal(element('tx-signal').value, 'b1i');
+  assert.equal(element('tx-signal').disabled, true);
+  assert.equal(element('tx-start').disabled, true);
+  assert.equal(inputs.lat.valueAsNumber, 31);
+  assert.match(element('tx-report').textContent, /北斗 B1I/);
+  assert.deepEqual(commands, []);
+  element('tx-stop').onclick();
+  await flush();
+  assert.deepEqual(commands, ['stop,0123456789abcdef']);
+  assert.equal(element('tx-signal').disabled, false);
+});
+
+test('B1I auto route checks every waypoint before allowing explicit start', async () => {
+  const fixture = sceneFixture();
+  const {element, commands} = fixture;
+  await flush();
+  element('tx-signal').value = 'b1i';
+  element('tx-signal').onchange();
+  assert.equal(element('tx-mode').disabled, false);
+  element('tx-mode').value = 'track';
+  element('tx-mode').handlers.change();
+  mapClick(fixture, 31.2304, 121.4737);
+  mapClick(fixture, 31.2304, 121.5637);
+  assert.equal(element('tx-start').disabled, true);
+  await flush();
+  assert.match(element('b1i-report').textContent, /372 秒/);
+  element('tx-start').onclick();
+  await flush();
+  assert.deepEqual(commands, ['track-b1i-builtin,65000,0123456789abcdef0123456789abcdef,31.2304,121.4737,20,31.2304,121.5637,20']);
+  mapClick(fixture, 31.2304, 121.564);
+  assert.equal(element('tx-start').disabled, true);
+});
+
+test('B1I route coverage failure explains where and cannot start', async () => {
+  const fixture = sceneFixture(true, {b1iReady: true, autoTime: true,
+    preview: {state: 'b1i_coverage', coverage_s: 135}});
+  const {element, commands} = fixture;
+  await flush();
+  element('tx-signal').value = 'b1i';
+  element('tx-signal').onchange();
+  element('b1i-source').value = 'upload';
+  element('b1i-source').onchange();
+  element('tx-mode').value = 'track';
+  element('tx-mode').handlers.change();
+  mapClick(fixture, 31.2304, 121.4737);
+  mapClick(fixture, 31.2304, 121.5637);
+  await flush();
+  assert.match(element('b1i-report').textContent, /135 秒/);
+  assert.equal(element('tx-start').disabled, true);
+  element('tx-start').onclick();
+  assert.deepEqual(commands, []);
+});
+
+test('refresh restores a running B1I route from board status', async () => {
+  const waypoints = [[31.2304, 121.4737, 20], [31.2304, 121.5637, 25]];
+  const board = {tx: {state: 'running', mode: 'track', signal: 'b1i', nav: 'uploaded', points: 2, waypoints,
+    run_id: '1234567890abcdef', continuous: true, link_enabled: true, min_attenuation_mdb: 30000}};
+  const {element, fits, commands} = sceneFixture(true, board);
+  await flush();
+  assert.equal(element('tx-signal').value, 'b1i');
+  assert.equal(element('tx-mode').value, 'track');
+  assert.equal(element('b1i-source').value, 'upload');
+  assert.equal(element('track-points').children.length, 2);
+  assert.equal(fits.length, 1);
+  assert.equal(element('tx-stop').disabled, false);
+  assert.deepEqual(commands, []);
+});
 
 test('map click and marker drag set a single static location, with an explicit start', async () => {
   const fixture = sceneFixture(), {element, inputs, group, commands} = fixture;

@@ -38,45 +38,53 @@ def read_arm(path):
     return data
 
 
-def pack_rootfs(base, arm):
-    raw = gzip.decompress(read_pinned(base, BASE_HASH))
-    entries = {name: entry for name, *entry in rootfs._entries(raw)}
-    web = 'usr/lib/e200-gnss-web/'
-    www = 'usr/share/e200-gnss-web/'
-    source = FIRMWARE / 'board/e200/gnss-web/production'
+DATA = 'usr/share/e200-gnss-data/'
+B1I_OLD_GPS_NAV = DATA + 'brdc3330.26n'
+B1I_TEST_NAV = DATA + 'b1i-bench.nav'
+WEB = 'usr/lib/e200-gnss-web/'
+WWW = 'usr/share/e200-gnss-web/'
+SOURCE = FIRMWARE / 'board/e200/gnss-web/production'
+
+
+def default_ephemerides(b1i):
+    pins = {'gps-default.nav': 'e4a09c15c7d24024c8a18009e1b25d1215d850f4745d07dd9a8576b87281c019'}
+    if b1i:
+        pins['b1i-default.nav'] = 'a1f1a32162eec0148f1de67b2a0fdc8b43837cf8141d70eaeb42578d0d087ff5'
+    return {DATA + name: (stat.S_IFREG | 0o444, read_pinned(HERE / 'ephemeris' / name, digest))
+            for name, digest in pins.items()}
+
+
+def web_payload(arm):
     ps = read_arm(arm / 'app/ps/gnss-ps')
     radio = read_arm(arm / 'app/e200-lvds-check')
-    replacements = {
+    return {
         'usr/bin/gnss-ps': ps,
-        web + 'gnss-ps-diag': ps,
-        web + 'e200-lvds-check': radio,
-        web + 'tx-runner': (source / 'tx-runner').read_bytes(),
-        web + 'tx-supervisor': read_arm(arm / 'app/ps/e200-web-tx-supervisor'),
-        'etc/init.d/S60e200-gnss-web': (source / 'S60e200-gnss-web').read_bytes(),
-        www + 'cgi-bin/tx': read_arm(arm / 'app/ps/e200-web-tx'),
-        www + 'cgi-bin/nav': read_arm(arm / 'app/ps/e200-web-nav'),
-        www + 'index.html': (source / 'index.html').read_bytes(),
+        WEB + 'gnss-ps-diag': ps,
+        WEB + 'e200-lvds-check': radio,
+        WEB + 'tx-runner': (SOURCE / 'tx-runner').read_bytes(),
+        WEB + 'tx-supervisor': read_arm(arm / 'app/ps/e200-web-tx-supervisor'),
+        'etc/init.d/S60e200-gnss-web': (SOURCE / 'S60e200-gnss-web').read_bytes(),
+        WWW + 'cgi-bin/tx': read_arm(arm / 'app/ps/e200-web-tx'),
+        WWW + 'cgi-bin/nav': read_arm(arm / 'app/ps/e200-web-nav'),
+        WWW + 'index.html': (SOURCE / 'index.html').read_bytes(),
         'usr/lib/e200-rf-ab/gnss-ps-diag': ps,
         'usr/lib/e200-rf-ab/e200-lvds-check': radio,
         'usr/lib/e200-rf-ab/board-rf-stage.sh': b'#!/bin/sh\necho "Use the E200 GPS Web service" >&2\nexit 2\n',
     }
-    for name in replacements:
+
+
+def overlay_rootfs(raw, replacements, added, removed=()):
+    entries = {name: entry for name, *entry in rootfs._entries(raw)}
+    for name in {*replacements, *removed}:
         fields = entries[name][3]
         if not stat.S_ISREG(fields[1]) or fields[4] != 1:
             raise ValueError(f'unexpected base filesystem entry: {name}')
+    if added.keys() & entries.keys() or replacements.keys() & set(removed):
+        raise ValueError('overlapping rootfs operations')
     updated = gzip.decompress(rootfs._replace_files(raw, entries, replacements))
     revised = {name: entry for name, *entry in rootfs._entries(updated)}
     ending = max(e[2] for e in revised.values())
     ino = max(e[3][0] for e in revised.values()) + 1
-    added = {web + 'clock-service': (stat.S_IFREG | 0o755, read_arm(arm / 'app/ps/e200-web-clock-service')),
-             www + 'leaflet': (stat.S_IFDIR | 0o755, b''),
-             www + 'leaflet/images': (stat.S_IFDIR | 0o755, b'')}
-    assets = ('tx.js', 'scene-map.js', 'leaflet/LICENSE', 'leaflet/leaflet.js', 'leaflet/leaflet.css',
-              'leaflet/images/layers.png', 'leaflet/images/layers-2x.png', 'leaflet/images/marker-icon.png',
-              'leaflet/images/marker-icon-2x.png', 'leaflet/images/marker-shadow.png')
-    added.update({www + path: (stat.S_IFREG | 0o644, (source / path).read_bytes()) for path in assets})
-    if added.keys() & entries.keys():
-        raise ValueError('production paths unexpectedly present in base image')
     payload = bytearray()
     added_metadata = {}
     for offset, (name, (mode, contents)) in enumerate(added.items()):
@@ -86,9 +94,12 @@ def pack_rootfs(base, arm):
         header = b'070701' + b''.join(f'{i:08x}'.encode() for i in fields) + new_name
         payload.extend(header + bytes(-len(header) % 4) + contents + bytes(-len(contents) % 4))
         added_metadata[name] = fields
+    for start, _, end, _ in sorted((revised[name] for name in removed), reverse=True):
+        updated = updated[:start] + updated[end:]
+        ending -= end - start
     revised_data = updated[:ending] + payload + updated[ending:]
     final = {name: entry for name, *entry in rootfs._entries(revised_data)}
-    if final.keys() != entries.keys() | added.keys():
+    if final.keys() != (entries.keys() - set(removed)) | added.keys():
         raise ValueError('unexpected final filesystem paths')
     for name, (_, offset, _, metadata) in final.items():
         contents = revised_data[offset:offset + metadata[6]]
@@ -103,14 +114,60 @@ def pack_rootfs(base, arm):
     return gzip.compress(revised_data, mtime=0)
 
 
-def package(boot, base, arm, bitstream, out):
+def include_default_ephemerides(entries, replacements, added, b1i):
+    for name, (mode, contents) in default_ephemerides(b1i).items():
+        if name in entries:
+            replacements[name] = contents
+        else:
+            added[name] = (mode, contents)
+
+
+def pack_rootfs(base, arm, b1i=False):
+    raw = gzip.decompress(read_pinned(base, BASE_HASH))
+    added = {WEB + 'clock-service': (stat.S_IFREG | 0o755, read_arm(arm / 'app/ps/e200-web-clock-service')),
+             WWW + 'leaflet': (stat.S_IFDIR | 0o755, b''),
+             WWW + 'leaflet/images': (stat.S_IFDIR | 0o755, b'')}
+    assets = ('tx.js', 'scene-map.js', 'leaflet/LICENSE', 'leaflet/leaflet.js', 'leaflet/leaflet.css',
+              'leaflet/images/layers.png', 'leaflet/images/layers-2x.png', 'leaflet/images/marker-icon.png',
+              'leaflet/images/marker-icon-2x.png', 'leaflet/images/marker-shadow.png')
+    added.update({WWW + path: (stat.S_IFREG | 0o644, (SOURCE / path).read_bytes()) for path in assets})
+    entries = {name: entry for name, *entry in rootfs._entries(raw)}
+    replacements = web_payload(arm)
+    include_default_ephemerides(entries, replacements, added, b1i)
+    return overlay_rootfs(raw, replacements, added)
+
+
+def refresh_dual_rootfs(base, arm, base_hash):
+    """Update an audited, deployed dual-mode image without changing board settings."""
+    raw = gzip.decompress(read_pinned(base, base_hash))
+    entries = {name: entry for name, *entry in rootfs._entries(raw)}
+    # Keep the known, board-specific boot image intact except for the web/TX
+    # executables, browser scripts and the ephemeris data.
+    targets = (WEB + 'e200-lvds-check', WEB + 'tx-supervisor', WWW + 'cgi-bin/tx',
+               WWW + 'cgi-bin/nav', WWW + 'index.html')
+    payload = web_payload(arm)
+    replacements = {name: payload[name] for name in targets}
+    for name in ('tx.js', 'scene-map.js'):
+        replacements[WWW + name] = (SOURCE / name).read_bytes()
+    added = {}
+    include_default_ephemerides(entries, replacements, added, True)
+    removed = [name for name in (B1I_TEST_NAV, B1I_OLD_GPS_NAV) if name in entries]
+    return overlay_rootfs(raw, replacements, added, removed)
+
+
+def package(boot, base, arm, bitstream, out, b1i=False):
+    release_id = 'e200-gnss-dual-shared-epoch' if b1i else ID
     files = {name: read_pinned(boot / name, digest) for name, digest in BOOT_INPUTS.items()}
     bit = bitstream.read_bytes()
     if not bit.startswith(b'\x00\x09\x0f\xf0') or b'\xaa\x99\x55\x66' not in bit[:512]:
         raise ValueError('expected a Vivado .bit file')
+    if b1i:
+        receipt = bitstream.with_name(bitstream.name + '.b1i.sha256')
+        if not receipt.is_file() or receipt.read_text().strip() != sha256(bit).hexdigest():
+            raise ValueError('B1I package needs the digest from the routed dual-mode bitstream export')
     files['e200_gnss.bit'] = bit
-    files['rootfs.cpio.gz'] = pack_rootfs(base, arm)
-    files['uEnv.txt'] = files['uEnv.txt'].replace(b'firmware_id=e200-gnss-rf-ab-12\n', f'firmware_id={ID}\n'.encode(), 1)
+    files['rootfs.cpio.gz'] = pack_rootfs(base, arm, b1i)
+    files['uEnv.txt'] = files['uEnv.txt'].replace(b'firmware_id=e200-gnss-rf-ab-12\n', f'firmware_id={release_id}\n'.encode(), 1)
     out.mkdir(parents=True)
     for name, contents in files.items():
         (out / name).write_bytes(contents)
@@ -130,9 +187,15 @@ def package(boot, base, arm, bitstream, out):
     if reg.split() != ['43c10000', '10000'] or name.strip() != 'e200-gnss-regs':
         raise ValueError('unexpected unified UIO mapping')
     hashes = {name: sha256((out / name).read_bytes()).hexdigest() for name in sorted(files)}
-    manifest = {'firmware': ID, 'shell': '0x474e010c', 'clock_control': True,
-                'rf_autostart': False, 'sample_rate_hz': 61440000, 'bandwidth_hz': 36000000,
+    manifest = {'firmware': release_id, 'shell': '0x474e010c', 'clock_control': True,
+                'rf_autostart': False, 'default_ephemerides': {name: sha256(data).hexdigest()
+                    for name, (_, data) in default_ephemerides(b1i).items()}, 'sample_rate_hz': 61440000, 'bandwidth_hz': 36000000,
                 'files': hashes}
+    if b1i:
+        manifest.update({'required_capabilities': '0x0000007f', 'source_rate_hz': 7680000,
+                         'simultaneous_signals': False, 'board_validated': False,
+                         'signals': {'gps-l1ca': {'max_lanes': 12, 'scenes': ['static', 'track']},
+                                     'bds-b1i-d1': {'max_lanes': 8, 'scenes': ['static', 'track']}}})
     (out / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
     hashes['manifest.json'] = sha256((out / 'manifest.json').read_bytes()).hexdigest()
     (out / 'SHA256SUMS').write_text(''.join(f'{digest}  {name}\n' for name, digest in hashes.items()))
@@ -142,5 +205,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     for argument in ('boot', 'base', 'arm', 'bitstream', 'out'):
         parser.add_argument(argument, type=Path)
+    parser.add_argument('--b1i', action='store_true', help='require the audited GPS/B1I bitstream export')
     args = parser.parse_args()
-    package(args.boot, args.base, args.arm, args.bitstream, args.out)
+    package(args.boot, args.base, args.arm, args.bitstream, args.out, args.b1i)

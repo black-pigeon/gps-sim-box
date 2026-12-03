@@ -1,0 +1,17 @@
+Default GPS and BeiDou B1I replay use the same DLR/GSOC BCEmerge file from BKG IGS:
+https://igs.bkg.bund.de/root_ftp/IGS/BRDC/2026/336/BRD400DLR_S_20263360000_01D_MN.rnx.gz
+Source SHA-256: d3c2d0c904a34c2de4912b81ffaeffe0d90a77c34bf2250ac5241ca492e8f723
+Replay anchor: 2026-12-02 01:05:00 UTC (GPS 2447/263118, BDT 1091/263104).
+
+gps-default.nav: all 418 GPS LNAV ephemerides converted to RINEX 2.11.
+SHA-256: e4a09c15c7d24024c8a18009e1b25d1215d850f4745d07dd9a8576b87281c019
+The GPS header uses G31 LNAV ionosphere coefficients (record label 23:58:54 GPST on Dec 2)
+and G26 LNAV GPUT (transmission SOW 260034, reference 2447/503808, zero quadratic).
+These are daily-file auxiliary corrections, not an as-of reconstruction of the auxiliary pages.
+The at-start transmission-time check applies to the per-satellite ephemerides.
+
+b1i-default.nav: 32 BeiDou D1 ephemerides converted to RINEX 3.05.
+SHA-256: a1f1a32162eec0148f1de67b2a0fdc8b43837cf8141d70eaeb42578d0d087ff5
+Replay subset: 2026-12-02 01:00 BDT D1 ephemerides, 00:00 BDT C02 D1D2 ionosphere,
+and 00:20 BDT C28 CNVX BDUT (zero quadratic). The leap fields are a no-change
+checkpoint for the replay; IERS Bulletin C 72 states no leap second at end of 2026.

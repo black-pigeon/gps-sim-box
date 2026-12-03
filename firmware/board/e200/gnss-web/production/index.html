@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://tile.openstreetmap.org; connect-src 'self'; form-action 'none'; base-uri 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>E200 · GPS 产测信号源</title>
+<title>E200 · GNSS 产测信号源</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="./leaflet/leaflet.css">
 <style>
@@ -49,19 +49,23 @@
   #track-panel { margin-top: .8rem; }
   #track-panel p { margin: .45rem 0; }
   #track-summary[data-valid="false"] { color: #85471e; }
+  #b1i-nav-panel { margin: .85rem 0 0; border: 0; padding: 0; min-width: 0; }
+  #b1i-nav-panel legend { font-weight: 650; margin-bottom: .65rem; }
+  #b1i-nav-panel p { margin: .55rem 0; }
+
 </style>
 </head>
 <body>
 <main>
-  <h1>E200 · GPS 产测信号源</h1>
-  <p><strong>GPS L1 C/A</strong></p>
-  <p class="note">在地图上选点，配置星历后开始发送。</p>
+  <h1>E200 · GNSS 产测信号源</h1>
   <form id="scene">
     <h2>场景</h2>
     <div class="scene-map-panel">
       <div class="map-toolbar">
         <div class="mode-picker">
-          <label for="tx-mode">发射模式</label>
+          <label for="tx-signal">制式</label>
+          <select id="tx-signal"><option value="gps">GPS L1 C/A</option><option value="b1i">北斗 B1I</option></select>
+          <label for="tx-mode">场景</label>
           <select id="tx-mode"><option value="static">静态点</option><option value="track">地图轨迹</option></select>
         </div>
         <button type="button" id="map-center">定位到坐标或轨迹</button>
@@ -83,10 +87,22 @@
       <ol id="track-points"></ol>
       <p id="track-summary" aria-live="polite"></p>
     </div>
-    <label for="tx-nav">广播星历</label>
-    <select id="tx-nav"><option value="legacy">brdc0010.22n · 2022-01-01 00:13:42 UTC</option><option value="recent">brdc3330.26n · 2026-11-29 17:29:42 UTC</option></select>
-    <label id="nav-drop">拖入或选择 GPS RINEX 星历<input id="nav-upload" type="file"></label>
-    <p id="nav-report" aria-live="polite"></p>
+    <div id="gps-nav-panel">
+      <label for="tx-nav">广播星历</label>
+      <select id="tx-nav"><option value="recent">内置 GPS 星历 · 2026-12-02 01:05:00 UTC 回放</option></select>
+      <label id="nav-drop">拖入或选择 GPS RINEX 星历<input id="nav-upload" type="file"></label>
+      <p id="nav-report" aria-live="polite"></p>
+    </div>
+    <fieldset id="b1i-nav-panel" hidden>
+      <legend>北斗星历</legend>
+      <label>星历来源<select id="b1i-source"><option value="builtin">内置北斗星历 · 2026-12-02 01:05:00 UTC 回放</option><option value="upload">自定义上传</option></select></label>
+      <div id="b1i-custom" hidden>
+        <label>北斗 RINEX 3 导航文件<input id="b1i-upload" type="file"></label>
+        <p class="note">文件须含 B1I D1 星历、BDSA/BDSB、BDUT 和完整闰秒数据。</p>
+        <p id="b1i-upload-status" aria-live="polite"></p>
+      </div>
+      <p id="b1i-report" aria-live="polite"></p>
+    </fieldset>
   </form>
   <section id="tx-card" aria-labelledby="tx-title">
     <h2 id="tx-title">发送</h2>
@@ -119,6 +135,6 @@
 </main>
 <script src="./leaflet/leaflet.js" defer></script>
 <script src="./scene-map.js" defer></script>
-<script src="./tx.js" defer></script>
+<script src="./tx.js?v=default-nav-20261203" defer></script>
 </body>
 </html>

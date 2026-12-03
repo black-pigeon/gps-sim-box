@@ -36,9 +36,13 @@ function mountE200SceneMap($, onChange) {
       Number.isFinite(inputs.lon.valueAsNumber) && Math.abs(inputs.lon.valueAsNumber) <= 180;
   }
 
-  function readStatic() {
+  function readStatic(prompt = true) {
     const fields = [inputs.lat, inputs.lon, inputs.height_m];
-    return fields.every((input) => input.reportValidity()) ? fields.map((input) => input.valueAsNumber) : null;
+    const height = inputs.height_m.valueAsNumber;
+    if (!prompt && (!validCoordinates() || inputs.height_m.value === '' || !Number.isFinite(height) ||
+        height < -500 || height > 100000)) return null;
+    if (prompt && !fields.every((input) => input.reportValidity())) return null;
+    return fields.map((input) => input.valueAsNumber);
   }
 
   function wrapLongitude(lon) { return lon >= -180 && lon <= 180 ? lon : ((lon + 180) % 360 + 360) % 360 - 180; }
@@ -163,6 +167,7 @@ function mountE200SceneMap($, onChange) {
   mode.addEventListener('change', render);
   inputs.lat.addEventListener('input', render);
   inputs.lon.addEventListener('input', render);
+  inputs.height_m.addEventListener('input', renderSummary);
   function fitTrack() {
     if (map) map.fitBounds(leaflet.latLngBounds(trackPositions()), {padding: [35, 35], maxZoom: 17});
   }

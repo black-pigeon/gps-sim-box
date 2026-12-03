@@ -11,10 +11,11 @@ import tty
 
 
 class SerialPort:
-    """Nonblocking 9600/8N1 with no flow control; the device is opened read-only."""
+    """Nonblocking 9600/8N1 with no flow control, read-only by default."""
 
-    def __init__(self, path):
-        self.fd = os.open(path, os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK)
+    def __init__(self, path, *, writable=False):
+        access = os.O_RDWR if writable else os.O_RDONLY
+        self.fd = os.open(path, access | os.O_NOCTTY | os.O_NONBLOCK)
         self.original = None
         try:
             fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)

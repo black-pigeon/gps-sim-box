@@ -45,6 +45,7 @@ static struct {
     int64_t attenuation_deadline;
     bool long_line, readback, armed, drained, quiet, clean, preflight, fault, cancel, timed_out, nav_expired;
     bool track_coverage;
+    const char *b1i_preflight;
     const char *state, *cleanup, *reason;
 } job = {.cancel_fd=-1, .events=-1, .state="idle", .cleanup="not_started", .reason="none"};
 static volatile sig_atomic_t shutting_down;
@@ -84,7 +85,7 @@ static void event(const char *line)
     line += 9;
     if (!strncmp(line, "ATTEN ", 6)) {
         unsigned value;
-        if (job.readback || job.armed || job.quiet || job.preflight ||
+        if (job.readback || job.armed || job.quiet || job.preflight || job.b1i_preflight ||
             !tx_uint(line + 6, E200_TX_ATTEN_LIMIT, &value) || value != job.scene.attenuation)
             job.fault = true;
         else job.readback = true;
@@ -129,6 +130,14 @@ static void event(const char *line)
         if (!job.scene.auto_track || job.preflight || job.readback || job.armed || job.quiet || job.track_coverage)
             job.fault = true;
         else job.track_coverage = true;
+    } else if (!strcmp(line, "B1I_NAV") || !strcmp(line, "B1I_TIME") || !strcmp(line, "B1I_COVERAGE") ||
+               !strcmp(line, "B1I_CHANGED") || !strcmp(line, "B1I_DURATION")) {
+        if (!job.scene.b1i || job.preflight || job.readback || job.armed || job.quiet || job.b1i_preflight)
+            job.fault = true;
+        else job.b1i_preflight = !strcmp(line, "B1I_NAV") ? "b1i_nav" :
+            !strcmp(line, "B1I_TIME") ? "b1i_time" :
+            !strcmp(line, "B1I_CHANGED") ? "b1i_changed" :
+            !strcmp(line, "B1I_DURATION") ? "b1i_duration" : "b1i_coverage";
     } else if (!strcmp(line, "PREFLIGHT")) {
         if (job.preflight || job.readback || job.armed || job.quiet) job.fault = true;
         else job.preflight = true;
@@ -193,7 +202,7 @@ static void reap(void)
         job.state = "done";
     } else {
         job.state = "failed";
-        job.reason = no_tx ? (job.track_coverage ? "track_coverage" : "preflight") : "runner_failed";
+        job.reason = no_tx ? (job.b1i_preflight ? job.b1i_preflight : job.track_coverage ? "track_coverage" : "preflight") : "runner_failed";
     }
 }
 
@@ -207,7 +216,7 @@ static int launch(const struct tx_scene *scene)
     int latch = open(E200_TX_DIRTY, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
     if (latch < 0) goto error;
     close(latch);
-    char coordinates[TX_MAX_POINTS][3][32], seconds[8], attenuation[8];
+    char coordinates[TX_MAX_POINTS][3][32], seconds[8], attenuation[8], b1i[192];
     char *args[4 + 3 * TX_MAX_POINTS] = {E200_TX_RUNNER, seconds, attenuation};
     for (unsigned i = 0; i < scene->points; ++i) {
         snprintf(coordinates[i][0], 32, "%.17g", scene->point[i].lat);
@@ -218,6 +227,8 @@ static int launch(const struct tx_scene *scene)
     if (scene->auto_track) strcpy(seconds, "auto");
     else snprintf(seconds, sizeof(seconds), "%u", scene->seconds);
     snprintf(attenuation, sizeof(attenuation), "%u", scene->attenuation);
+    if (scene->b1i) snprintf(b1i, sizeof(b1i), "E200_WEB_B1I=%s,%s",
+        scene->nav == TX_NAV_B1I_BUILTIN ? "builtin" : "auto", scene->b1i_revision);
     pid_t pid = fork();
     if (pid < 0) {
         (void)unlink(E200_TX_DIRTY);
@@ -229,7 +240,7 @@ static int launch(const struct tx_scene *scene)
         char *const env[] = {"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL=C",
             scene->continuous ? "E200_WEB_CONTINUOUS=1" : "E200_WEB_CONTINUOUS=0",
             scene->nav == TX_NAV_UPLOADED ? "E200_WEB_NAV=uploaded" :
-            scene->nav == TX_NAV_RECENT ? "E200_WEB_NAV=recent" : "E200_WEB_NAV=legacy", NULL};
+            scene->nav == TX_NAV_RECENT ? "E200_WEB_NAV=recent" : "E200_WEB_NAV=legacy", scene->b1i ? b1i : NULL, NULL};
         execve(E200_TX_RUNNER, args, env);
         _exit(126);
     }
@@ -327,15 +338,15 @@ static void request(int fd, char *text)
         if (job.readback) snprintf(attenuation, sizeof(attenuation), "%u", job.scene.attenuation);
         n = snprintf(reply, sizeof(reply), "%c{\"state\":\"%s\",\"reason\":\"%s\",\"cleanup\":\"%s\","
             "\"run_id\":\"%s\",\"armed\":%s,\"drained\":%s,\"lat\":%.17g,\"lon\":%.17g,\"height_m\":%.17g,"
-            "\"link_enabled\":%s,\"min_attenuation_mdb\":%u,\"mode\":\"%s\",\"points\":%u,\"end_lat\":%.17g,\"end_lon\":%.17g,\"continuous\":%s,\"duration_s\":%s,\"track_duration_s\":%u,\"nav\":\"%s\",\"attenuation_mdb\":%u,\"attenuation_readback_mdb\":%s,\"pending_attenuation_mdb\":%s",
+            "\"link_enabled\":%s,\"min_attenuation_mdb\":%u,\"mode\":\"%s\",\"signal\":\"%s\",\"points\":%u,\"end_lat\":%.17g,\"end_lon\":%.17g,\"continuous\":%s,\"duration_s\":%s,\"track_duration_s\":%u,\"nav\":\"%s\",\"attenuation_mdb\":%u,\"attenuation_readback_mdb\":%s,\"pending_attenuation_mdb\":%s",
             code, job.state, job.reason, job.cleanup, job.id, job.armed?"true":"false", job.drained?"true":"false",
             job.scene.point[0].lat, job.scene.point[0].lon, job.scene.point[0].height,
             enabled?"true":"false", floor,
-            job.scene.points > 1 ? "track" : "static", job.scene.points,
+            job.scene.points > 1 ? "track" : "static", job.scene.b1i ? "b1i" : "gps", job.scene.points,
             job.scene.point[job.scene.points ? job.scene.points - 1 : 0].lat,
             job.scene.point[job.scene.points ? job.scene.points - 1 : 0].lon,
             job.scene.continuous ? "true" : "false", duration, job.scene.points > 1 ? job.scene.seconds : 0,
-            job.scene.nav == TX_NAV_UPLOADED ? "uploaded" : job.scene.nav == TX_NAV_RECENT ? "recent" : "legacy",
+            job.scene.nav == TX_NAV_B1I_BUILTIN ? "b1i_builtin" : job.scene.nav == TX_NAV_UPLOADED ? "uploaded" : job.scene.nav == TX_NAV_RECENT ? "recent" : "legacy",
             job.scene.attenuation, attenuation, pending);
         if (n < 0 || (size_t)n >= sizeof(reply)) return;
         if (job.scene.points > 1) {
