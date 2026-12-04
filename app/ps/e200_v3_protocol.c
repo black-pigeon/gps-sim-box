@@ -26,9 +26,15 @@ static int submit(void *opaque, const uint8_t *bytes, size_t size, int final,
         if(f.channel[i].slot!=i) return failure(error,GNSS_E_RANGE,"mailbox requires dense slots starting at zero",0);
     for(unsigned i=0;i<f.event_count;++i)
         if(++events[f.event[i].slot]>8) return failure(error,GNSS_E_RANGE,"mailbox allows eight events per slot",0);
+    return e200_a3_submit_raw(transport,bytes,size,final,error);
+}
+
+int e200_a3_submit_raw(struct e200_transport *transport, const uint8_t *bytes, size_t size, int final,
+                       gnss_error *error)
+{
     uint32_t reply;
     unsigned arg=(unsigned)size|(final?8192u:0u);
-    rc=transport->request(transport->context,E200_BEGIN,arg,0,&reply,error);
+    int rc=transport->request(transport->context,E200_BEGIN,arg,0,&reply,error);
     if(rc) return rc;
     if(status(reply)==E200_FULL && !(reply&E200_COUNT_MASK)) return GNSS_E_CAPACITY;
     if(status(reply)!=E200_MORE || (reply&E200_COUNT_MASK))

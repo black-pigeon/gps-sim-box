@@ -18,6 +18,7 @@
 #include "e200_nav_protocol.h"
 #include "e200_trace_protocol.h"
 #include "e200_v3_protocol.h"
+#include "e200_b1i_protocol.h"
 #include "gnss_queue.h"
 #include "e200_stats.h"
 #include "e200_ab_profile.h"
@@ -152,6 +153,19 @@ static int has_unified_shell(void)
 {
     struct endpoint ep={.fd=-1};
     int ok=open_endpoint(&ep,"e200-gnss-regs",E200_REGS_BASE,0) && unified_id(&ep);
+    close_endpoint(&ep);
+    return ok;
+}
+
+static int endpoint_has_b1i(const struct endpoint *ep)
+{
+    return ep->regs && unified_id(ep) && (ep->regs[E200_REGS_FEATURES/4]&E200_REGS_B1I);
+}
+
+int e200_web_has_b1i(void)
+{
+    struct endpoint ep={.fd=-1};
+    int ok=open_endpoint(&ep,"e200-gnss-regs",E200_REGS_BASE,0) && endpoint_has_b1i(&ep);
     close_endpoint(&ep);
     return ok;
 }
@@ -523,9 +537,33 @@ static int submit_traced(void *opaque,const uint8_t *bytes,size_t size,int final
     return rc;
 }
 
+static int service_b1i(const struct e200_b1i_scene *bds, struct e200_transport *transport,
+    gnss_ps_stream_info *info, unsigned pending, int cancel_fd, int (*poll_control)(void *),
+    void *context, gnss_error *e)
+{
+    for(;pending<HIGH_WATER;++pending) {
+        if(stopped || (poll_control ? poll_control(context) : gnss_e200_tx_cancelled(cancel_fd)))
+            return fail(e,GNSS_E_IO,"E200 B1I run cancelled");
+        gnss_bds_b1i_block block;
+        uint8_t bytes[E200_B1I_BYTES];
+        size_t size;
+        const uint64_t first=info->next_sample, end=first+RATE/10;
+        int rc=gnss_bds_b1i_build_block(&bds->scene,&bds->iono,&bds->pages,first,end,&block);
+        if(rc) return fail(e,rc,rc==GNSS_E_STALE ? "Ephemeris outside validity (B1I)" : "Cannot build B1I block");
+        rc=e200_b1i_encode(&block,1,1311,first==0,bytes,&size);
+        if(rc) return fail(e,rc,"Cannot encode BDS1 mailbox block");
+        rc=e200_b1i_submit(transport,bytes,size,e);
+        if(rc) return rc;
+        info->next_sample=end;
+        ++info->frames_submitted;
+    }
+    return GNSS_OK;
+}
+
 static int run(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,uint32_t abi,int diagnostic,
     int starve,int crc_probe,FILE *trace_file,int navigation,FILE *iq_trace,
-    gnss_e200_digital_result *digital,int stop_fd,int (*control_poll)(void *),void *context,gnss_error *e)
+    gnss_e200_digital_result *digital,int stop_fd,int (*control_poll)(void *),void *context,
+    const struct e200_b1i_scene *bds,gnss_error *e)
 {
     struct mailbox m={.tx={.fd=-1},.rx={.fd=-1},.unified={.fd=-1},.abi=abi};
     struct endpoint nav={.fd=-1};
@@ -541,7 +579,7 @@ static int run(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,ui
     gnss_ps_stream *stream=NULL;
     gnss_ps_stream_config cfg={.wire={.generation=1,.amplitudes={.125}},.frame_samples=RATE/10,
         .low_water=LOW_WATER,.high_water=HIGH_WATER};
-    gnss_ps_stream_info info;
+    gnss_ps_stream_info info={.end_sample=UINT64_MAX};
     struct sigaction action={.sa_handler=stop_handler},old_int,old_term;
     int rc=0,owned=0,int_set=0,term_set=0;
     uint32_t reply,commits,lo,hi,clips=0,iq=0;
@@ -549,10 +587,12 @@ static int run(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,ui
     struct runtime_stats stats={.min_before_final=GNSS_QUEUE_DEPTH,.previous_stage=GNSS_PS_FRAME_RESULT};
     unsigned state,pending,min_pending=GNSS_QUEUE_DEPTH;
     gnss_scene_info scene_info;
-    rc=gnss_scene_get_info(scene,&scene_info,e);
-    if(rc) return rc;
-    if(!channels || channels>GNSS_WIRE_CHANNELS || scene_info.channels!=channels)
-        return fail(e,GNSS_E_RANGE,"Scene does not contain the requested number of GPS channels");
+    if(!bds) {
+        rc=gnss_scene_get_info(scene,&scene_info,e);
+        if(rc) return rc;
+        if(!channels || channels>GNSS_WIRE_CHANNELS || scene_info.channels!=channels)
+            return fail(e,GNSS_E_RANGE,"Scene does not contain the requested number of GPS channels");
+    }
 #ifdef E200_WEB12
     if(navigation) {
         const double gain=stop_fd>=0 ? .04*sqrt(8.0/12.0) : e200_ab_gain(getenv("E200_AB_GAIN_MODE"),channels);
@@ -566,13 +606,14 @@ static int run(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,ui
         return fail(e,GNSS_E_ARGUMENT,"Navigation capture requires duration_ms=1 and both trace files");
     if(navigation && (rc=gnss_e200_v4_nav_profile(e)))
         return rc;
-    if(navigation && scene_info.sample_count<16)
+    if(navigation && !bds && scene_info.sample_count<16)
         return fail(e,GNSS_E_RANGE,"Navigation TX requires at least 16 samples");
     if(digital && (rc=gnss_e200_v4_digital_profile(e))) {
         digital->blocked=E200_DIGITAL_WRONG_SHELL;
         return rc;
     }
     rc=open_mailbox(&m,digital,e);
+    if(!rc && bds && !endpoint_has_b1i(&m.unified)) rc=fail(e,GNSS_E_FORMAT,"B1I capability missing from PL");
     if(!rc && navigation) {
         if(m.unified.regs) view_endpoint(&nav,&m.unified,E200_REGS_SESSION);
         else if(!open_endpoint(&nav,"gnss-nav-tx",UINT64_C(0x43c60000),1))
@@ -605,7 +646,7 @@ static int run(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,ui
     int_set=1;
     if(sigaction(SIGTERM,&action,&old_term)) {rc=fail(e,GNSS_E_IO,"Cannot install SIGTERM handler");goto end;}
     term_set=1;
-    rc=gnss_ps_stream_open(scene,&cfg,&stream,e);
+    if(!bds) rc=gnss_ps_stream_open(scene,&cfg,&stream,e);
     if(rc) goto end;
     owned=1;
     rc=control(&m,E200_CLEAR,0,&reply,e);
@@ -614,7 +655,8 @@ static int run(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,ui
         rc=reject_corrupt_frame(&m,stream,e);
         if(rc) goto end;
     }
-    rc=gnss_ps_stream_service(stream,0,submit,submit_context,e);
+    rc=bds ? service_b1i(bds,&transport,&info,0,stop_fd,NULL,context,e) :
+        gnss_ps_stream_service(stream,0,submit,submit_context,e);
     if(rc) goto end;
     if(starve) {
         rc=gnss_ps_stream_get_info(stream,&info,e);
@@ -640,7 +682,7 @@ static int run(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,ui
     if(diagnostic) {
         if(!digital) {puts("E200 v4 ARMED"); fflush(stdout);}
         if(clock_ns(&stats.poll_ns)) {rc=fail(e,GNSS_E_IO,"Cannot read diagnostic clock");goto end;}
-        gnss_ps_stream_set_observer(stream,stage_timing,&stats);
+        if(!bds) gnss_ps_stream_set_observer(stream,stage_timing,&stats);
     }
     for(;;) {
         int64_t now=monotonic_ms();
@@ -678,14 +720,15 @@ static int run(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,ui
             if(digital) digital->saw_iq=stats.saw_iq;
         }
         if(pending<min_pending) min_pending=pending;
-        rc=gnss_ps_stream_get_info(stream,&info,e);
+        rc=bds ? GNSS_OK : gnss_ps_stream_get_info(stream,&info,e);
         if(rc) goto end;
         if(diagnostic && !starve && info.next_sample<info.end_sample) {
             ++stats.observations;
             if(pending<stats.min_before_final) stats.min_before_final=pending;
         }
         if(!starve && pending<=LOW_WATER && info.next_sample<info.end_sample) {
-            rc=gnss_ps_stream_service(stream,pending,submit,submit_context,e);
+            rc=bds ? service_b1i(bds,&transport,&info,pending,stop_fd,control_poll,context,e) :
+                gnss_ps_stream_service(stream,pending,submit,submit_context,e);
             if(rc && rc!=GNSS_E_CAPACITY) goto end;
             int64_t elapsed=monotonic_ms()-now;
             if(elapsed>last_refill) last_refill=elapsed;
@@ -707,7 +750,7 @@ static int run(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,ui
     if(!rc) rc=snapshot(&m,2,&state,&pending,&hi,e);
     if(!rc && v4) rc=snapshot(&m,4,&state,&pending,&clips,e);
     if(!rc && diagnostic) rc=snapshot(&m,3,&state,&pending,&iq,e);
-    if(!rc) rc=gnss_ps_stream_get_info(stream,&info,e);
+    if(!rc && !bds) rc=gnss_ps_stream_get_info(stream,&info,e);
     if(rc) goto end;
     uint64_t sample=((uint64_t)hi<<32)|lo;
     if(digital) {
@@ -796,55 +839,63 @@ end:
     return rc;
 }
 
+int gnss_e200_b1i_web_tx(const struct e200_b1i_scene *bds, int cancel_fd,
+    int (*control_poll)(void *),void *context,gnss_error *e)
+{
+    if(!bds || bds->scene.count<4 || bds->scene.count>E200_B1I_LANES || cancel_fd<0 || !control_poll)
+        return fail(e,GNSS_E_ARGUMENT,"Invalid B1I scene or session controls");
+    return run(NULL,0,bds->scene.count,E200_V4_ABI,1,0,0,NULL,1,NULL,NULL,cancel_fd,control_poll,context,bds,e);
+}
+
 int gnss_e200_v3_run(const gnss_scene *scene,uint32_t duration_ms,gnss_error *e)
 {
-    return run(scene,duration_ms,1,E200_ABI,0,0,0,NULL,0,NULL,NULL,-1,NULL,NULL,e);
+    return run(scene,duration_ms,1,E200_ABI,0,0,0,NULL,0,NULL,NULL,-1,NULL,NULL,NULL,e);
 }
 
 int gnss_e200_v4_run(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,gnss_error *e)
 {
-    return run(scene,duration_ms,channels,E200_V4_ABI,0,0,0,NULL,0,NULL,NULL,-1,NULL,NULL,e);
+    return run(scene,duration_ms,channels,E200_V4_ABI,0,0,0,NULL,0,NULL,NULL,-1,NULL,NULL,NULL,e);
 }
 
 int gnss_e200_v4_diagnose(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,int starve,int crc_probe,gnss_error *e)
 {
-    return run(scene,duration_ms,channels,E200_V4_ABI,1,starve,crc_probe,NULL,0,NULL,NULL,-1,NULL,NULL,e);
+    return run(scene,duration_ms,channels,E200_V4_ABI,1,starve,crc_probe,NULL,0,NULL,NULL,-1,NULL,NULL,NULL,e);
 }
 
 int gnss_e200_v4_trace(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,FILE *trace,gnss_error *e)
 {
     if(!trace) return fail(e,GNSS_E_ARGUMENT,"Missing GPS1 frame trace file");
-    return run(scene,duration_ms,channels,E200_V4_ABI,1,0,0,trace,0,NULL,NULL,-1,NULL,NULL,e);
+    return run(scene,duration_ms,channels,E200_V4_ABI,1,0,0,trace,0,NULL,NULL,-1,NULL,NULL,NULL,e);
 }
 
 int gnss_e200_v4_nav_run(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,gnss_error *e)
 {
-    return run(scene,duration_ms,channels,E200_V4_ABI,1,0,0,NULL,1,NULL,NULL,-1,NULL,NULL,e);
+    return run(scene,duration_ms,channels,E200_V4_ABI,1,0,0,NULL,1,NULL,NULL,-1,NULL,NULL,NULL,e);
 }
 
 int gnss_e200_v4_web_tx_run(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,int cancel_fd,gnss_error *e)
 {
     if(cancel_fd<0) return fail(e,GNSS_E_ARGUMENT,"Missing TX cancellation pipe");
-    return run(scene,duration_ms,channels,E200_V4_ABI,1,0,0,NULL,1,NULL,NULL,cancel_fd,NULL,NULL,e);
+    return run(scene,duration_ms,channels,E200_V4_ABI,1,0,0,NULL,1,NULL,NULL,cancel_fd,NULL,NULL,NULL,e);
 }
 
 int gnss_e200_v4_web_tx_controlled(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,
     int cancel_fd,int (*control_poll)(void *),void *context,gnss_error *e)
 {
     if(cancel_fd<0 || !control_poll) return fail(e,GNSS_E_ARGUMENT,"Missing web TX controls");
-    return run(scene,duration_ms,channels,E200_V4_ABI,1,0,0,NULL,1,NULL,NULL,cancel_fd,control_poll,context,e);
+    return run(scene,duration_ms,channels,E200_V4_ABI,1,0,0,NULL,1,NULL,NULL,cancel_fd,control_poll,context,NULL,e);
 }
 
 int gnss_e200_v4_nav_trace(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,FILE *trace,gnss_error *e)
 {
     if(!trace) return fail(e,GNSS_E_ARGUMENT,"Missing GPS1 frame trace file");
-    return run(scene,duration_ms,channels,E200_V4_ABI,1,0,0,trace,1,NULL,NULL,-1,NULL,NULL,e);
+    return run(scene,duration_ms,channels,E200_V4_ABI,1,0,0,trace,1,NULL,NULL,-1,NULL,NULL,NULL,e);
 }
 
 int gnss_e200_v4_nav_capture(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,FILE *frames,FILE *capture,gnss_error *e)
 {
     if(!frames || !capture) return fail(e,GNSS_E_ARGUMENT,"Missing navigation capture files");
-    return run(scene,duration_ms,channels,E200_V4_ABI,1,0,0,frames,1,capture,NULL,-1,NULL,NULL,e);
+    return run(scene,duration_ms,channels,E200_V4_ABI,1,0,0,frames,1,capture,NULL,-1,NULL,NULL,NULL,e);
 }
 
 int gnss_e200_v4_digital_run(const gnss_scene *scene,uint32_t duration_ms,unsigned channels,
@@ -852,5 +903,5 @@ int gnss_e200_v4_digital_run(const gnss_scene *scene,uint32_t duration_ms,unsign
 {
     if(!result) return fail(e,GNSS_E_ARGUMENT,"Missing digital validation result");
     *result=(gnss_e200_digital_result){.terminal=-1};
-    return run(scene,duration_ms,channels,E200_V4_ABI,1,0,0,NULL,0,NULL,result,-1,NULL,NULL,e);
+    return run(scene,duration_ms,channels,E200_V4_ABI,1,0,0,NULL,0,NULL,result,-1,NULL,NULL,NULL,e);
 }

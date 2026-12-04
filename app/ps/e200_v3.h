@@ -2,6 +2,15 @@
 #define GNSS_E200_V3_H
 #include <stdio.h>
 #include "gnss_ps_stream.h"
+#include "gnss_bds_runs.h"
+
+struct e200_b1i_scene {
+    gnss_bds_static_scene scene;
+    gnss_bds_iono iono;
+    gnss_bds_d1_pages pages;
+};
+int gnss_e200_b1i_web_tx(const struct e200_b1i_scene *bds, int cancel_fd,
+    int (*control_poll)(void *), void *context, gnss_error *error);
 
 int gnss_e200_v3_run(const gnss_scene *scene, uint32_t duration_ms, gnss_error *error);
 int gnss_e200_v4_run(const gnss_scene *scene, uint32_t duration_ms, unsigned channels, gnss_error *error);

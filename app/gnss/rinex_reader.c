@@ -139,6 +139,16 @@ static int record(reader *r,gnss_ephemeris *e)
     e->inc0=x[3][0];e->crc=x[3][1];e->aop=x[3][2];e->omgdot=x[3][3];
     e->idot=x[4][0];e->code_l2=(int32_t)x[4][1];e->week=(int32_t)x[4][2];e->l2_pflag=(int32_t)x[4][3];
     e->ura=x[5][0];e->health=(int32_t)x[5][1];e->tgd=x[5][2];e->iodc=(int32_t)x[5][3];
+    const double transmission=x[6][0];
+    if(!isnan(transmission) && transmission!=9.99999999999e8) {
+        /* RINEX expresses this value relative to the week on orbit line 5.
+         * Signed or >604800 values carry an adjacent-week transmission. */
+        if(transmission < -604800 || transmission >= 1209600) return 0;
+        int shift=(int)floor(transmission/604800.);
+        e->transmission=(gnss_gps_time){e->week+shift,transmission-shift*604800.};
+        if(!gnss_time_valid(e->transmission)) return 0;
+        e->has_transmission_time=1;
+    }
     return abs(e->week-e->toc_week)<=1 && e->toe>=0 && e->toe<604800 && e->sqrta>0 && e->ecc>=0 && e->ecc<1;
 }
 int gnss_rinex_read(const char *path,gnss_rinex_table *out,gnss_error *error)

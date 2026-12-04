@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "scene_internal.h"
+#include "track_motion.h"
 #include "navigation_internal.h"
 static double length(const double v[3]) {return hypot(hypot(v[0],v[1]),v[2]);}
 static double elevation(const double rx[3],const double satellite[3])
@@ -30,23 +31,7 @@ static void receiver_at(const gnss_scene_config *cfg,const gnss_scene_waypoint *
         }
         return;
     }
-    unsigned end=1;
-    while(end<points && seconds>=path[end].time_s) ++end;
-    if(seconds<=path[0].time_s || end==points) {
-        memcpy(rx,path[end==points?points-1:0].position_m,3*sizeof(*rx));
-        memset(velocity,0,3*sizeof(*velocity));
-        return;
-    }
-    const double duration=path[end].time_s-path[end-1].time_s;
-    const double u=(seconds-path[end-1].time_s)/duration;
-    // Minimum-jerk interpolation keeps range rate continuous at turns.
-    const double fraction=u*u*u*(10+u*(-15+6*u));
-    const double rate=30*u*u*(1-u)*(1-u)/duration;
-    for(unsigned k=0;k<3;++k) {
-        double d=path[end].position_m[k]-path[end-1].position_m[k];
-        rx[k]=path[end-1].position_m[k]+fraction*d;
-        velocity[k]=rate*d;
-    }
+    gnss_track_at(path,points,seconds,rx,velocity);
 }
 
 static int navigation_window(const gnss_ephemeris *q,const gnss_scene_config *cfg,
@@ -116,6 +101,8 @@ static int open(const gnss_rinex_table *table,const gnss_page_bank *pages,
     for(size_t k=0;k<table->count;++k) {
         const gnss_ephemeris *raw=&table->records[k];
         if(raw->svid<1 || raw->svid>32 || !(cfg->allowed_prns&(1u<<(raw->svid-1))) || raw->health) continue;
+        if(raw->has_transmission_time && (!gnss_time_valid(raw->transmission) ||
+           gnss_time_delta(raw->transmission,cfg->start)>0)) continue;
         gnss_ephemeris q;gnss_gps_time start={0};unsigned frames=0;double el=0;
         if(gnss_eph_quantize(raw,&q,NULL) || (q.iode>=240 && !cfg->navigation.fit_flag)
            || navigation_window(&q,cfg,path,points,&start,&frames,&el,NULL)

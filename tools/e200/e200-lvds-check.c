@@ -23,6 +23,7 @@
 #include "static_scene.h"
 #include "tx-common.h"
 #include "tx-nav.h"
+#include "tx-b1i.h"
 
 /* ADI AXI AD9361 DAC registers relative to the combined ADC aperture. */
 #define ADC_VERSION       0x0000u
@@ -34,6 +35,7 @@
 #define MAX_TX_ATTEN_MDB  89750u
 #define TX_ATTEN_STEP_MDB 250u
 #define GPS_L1_HZ         UINT64_C(1575420000)
+#define BDS_B1I_HZ        UINT64_C(1561098000)
 #define GPS_LO_READBACK_TOL_HZ UINT64_C(2)
 #define GPS_TX_BW_HZ      3000000u
 #define OFFSET_IQ_HZ      UINT64_C(15360000)
@@ -303,13 +305,20 @@ out:
 
 struct navigation_capture {
     gnss_scene *scene;
+    struct e200_b1i_scene b1i_scene;
     gnss_scene_config settings;
     uint32_t tx_attenuation_mdb;
     uint32_t tx_bandwidth_hz;
-    bool offset_iq, web;
+    bool offset_iq, web, b1i;
     FILE *frames;
     FILE *iq;
 };
+
+static uint64_t navigation_lo(const struct navigation_capture *capture)
+{
+    uint64_t center = capture->b1i ? BDS_B1I_HZ : GPS_L1_HZ;
+    return capture->offset_iq ? center - OFFSET_IQ_HZ : center;
+}
 
 static int read_navigation_id(uint32_t *id, uint32_t *capability)
 {
@@ -657,6 +666,36 @@ static int web_preflight(int argc, char **argv, struct navigation_capture *captu
 }
 
 #else
+static int web_b1i_open(struct navigation_capture *capture, const gnss_e200_web_waypoint *points,
+                        unsigned count, const char *metadata)
+{
+    if (!e200_web_has_b1i()) {
+        fputs("B1I requires a matching dual-mode bitstream\n", stderr);
+        return -1;
+    }
+    struct tx_b1i_plan plan;
+    struct tx_point coords[TX_MAX_POINTS];
+    if (count > TX_MAX_POINTS) return -1;
+    for (unsigned i = 0; i < count; ++i)
+        coords[i] = (struct tx_point){points[i].lat, points[i].lon, points[i].height_m};
+    const enum tx_b1i_result result = tx_b1i_plan_track(metadata, coords, count, &plan);
+    if (result != TX_B1I_OK) {
+        fputs(result == TX_B1I_TIME ? "E200 WEB B1I_TIME\n" :
+              result == TX_B1I_COVERAGE ? "E200 WEB B1I_COVERAGE\n" :
+              result == TX_B1I_DURATION ? "E200 WEB B1I_DURATION\n" :
+              result == TX_B1I_CHANGED ? "E200 WEB B1I_CHANGED\n" : "E200 WEB B1I_NAV\n", stderr);
+        return -1;
+    }
+    capture->b1i_scene.scene = plan.scene;
+    capture->b1i_scene.iono = plan.iono;
+    capture->b1i_scene.pages = plan.pages;
+    capture->b1i = true;
+    capture->settings.continuous = true;
+    printf("E200 B1I start: BDT week=%d sow=%.6f channels=%u\n",
+        plan.scene.start.week, plan.scene.start.sow, plan.scene.count);
+    return 0;
+}
+
 static int web_preflight(int argc, char **argv, struct navigation_capture *capture)
 {
     unsigned count = (unsigned)(argc - 4) / 3, seconds, value;
@@ -688,14 +727,22 @@ static int web_preflight(int argc, char **argv, struct navigation_capture *captu
     }
     const char *shielded = getenv("E200_NAV_RF_SHIELDED");
     if (!shielded || strcmp(shielded,"yes") != 0) return -1;
+    const char *b1i = getenv("E200_WEB_B1I");
+    if (b1i) {
+        if (!continuous || (count > 1 && !auto_track) || web_b1i_open(capture,path,count,b1i)) return -1;
+        capture->tx_attenuation_mdb = value;
+        capture->tx_bandwidth_hz = OFFSET_TX_BW_HZ;
+        capture->offset_iq = capture->web = true;
+        return 0;
+    }
     const char *rinex = "/usr/share/e200-gnss-data/brdc0010.22n";
-    gnss_gps_time recent = {2447,63000};
+    gnss_gps_time recent = {E200_REPLAY_GPS_WEEK,E200_REPLAY_GPS_TOW};
     const char *selection=getenv("E200_WEB_NAV");
     bool use_recent=continuous && selection && strcmp(selection,"recent") == 0;
     bool use_upload=continuous && selection && strcmp(selection,"uploaded") == 0;
     int nav_fd=-1;
     char uploaded[48];
-    if (use_recent) rinex = "/usr/share/e200-gnss-data/brdc3330.26n";
+    if (use_recent) rinex = E200_TX_GPS_BUILTIN_FILE;
     if (use_upload) {
         nav_fd=tx_nav_open();
         if (nav_fd<0) return -1;
@@ -800,7 +847,7 @@ static int navigation_rf(struct ad9361_rf_phy *phy, struct navigation_capture *c
     printf("TX setup readback: LO=%" PRIu64 " Hz bandwidth=%" PRIu32 " Hz\n", lo, bandwidth);
     /* no-OS rounds the fractional PLL word and truncates the LO readback
      * to an even Hz. For this L1 profile that can move the result by 2 Hz. */
-    const uint64_t expected_lo = capture->offset_iq ? GPS_L1_HZ - OFFSET_IQ_HZ : GPS_L1_HZ;
+    const uint64_t expected_lo = navigation_lo(capture);
     if (lo < expected_lo - GPS_LO_READBACK_TOL_HZ ||
         lo > expected_lo + GPS_LO_READBACK_TOL_HZ || bandwidth != capture->tx_bandwidth_hz) {
         fputs("TX LO or bandwidth readback does not match profile\n", stderr);
@@ -855,10 +902,12 @@ static int navigation_rf(struct ad9361_rf_phy *phy, struct navigation_capture *c
            " Hz; TX1 bridge, TX2 ZERO; TX1 attenuation=%" PRIu32 " mdB; duration=%" PRIu32 " ms\n",
            lo, bandwidth, tx1, capture->settings.duration_ms);
 #ifdef E200_WEB12
-    int rc = capture->web ? gnss_e200_v4_web_tx_controlled(capture->scene,
+    int rc;
+    if (capture->b1i) rc = gnss_e200_b1i_web_tx(&capture->b1i_scene,STDIN_FILENO,web_radio_control,phy,&error);
+    else if (capture->web) rc = gnss_e200_v4_web_tx_controlled(capture->scene,
         capture->settings.continuous ? 0 : capture->settings.duration_ms,
-        capture->settings.max_channels, STDIN_FILENO, web_radio_control, phy, &error) :
-        gnss_e200_v4_nav_trace(capture->scene, capture->settings.duration_ms,
+        capture->settings.max_channels, STDIN_FILENO, web_radio_control, phy, &error);
+    else rc = gnss_e200_v4_nav_trace(capture->scene, capture->settings.duration_ms,
             capture->settings.max_channels, capture->frames, &error);
     if (capture->web && capture->settings.continuous && rc == GNSS_E_STALE &&
         (strstr(error.message, "Ephemeris outside") || strstr(error.message, "Validity does not cover")))
@@ -921,8 +970,7 @@ int main(int argc, char **argv)
     e200_default_init_param.spi_param.max_speed_hz = 1000000;
     e200_default_init_param.tx_attenuation_mdB = MAX_TX_ATTEN_MDB;
     if (rf) {
-        e200_default_init_param.tx_synthesizer_frequency_hz =
-            capture.offset_iq ? GPS_L1_HZ - OFFSET_IQ_HZ : GPS_L1_HZ;
+        e200_default_init_param.tx_synthesizer_frequency_hz = navigation_lo(&capture);
         e200_default_init_param.rf_tx_bandwidth_hz = capture.offset_iq ? OFFSET_TX_BW_HZ : GPS_TX_BW_HZ;
     }
     if (rf)

@@ -12,11 +12,12 @@
 #define E200_TX_NAV_DIR "/run/e200-gnss-ephemeris"
 #endif
 #define E200_TX_NAV_FILE E200_TX_NAV_DIR "/uploaded.nav"
+#define E200_TX_B1I_FILE E200_TX_NAV_DIR "/uploaded-b1i.nav"
 #define E200_TX_NAV_LIMIT 1048576u
 
-static inline int tx_nav_open(void)
+static inline int tx_nav_open_path(const char *path)
 {
-    int fd = open(E200_TX_NAV_FILE, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     struct stat st;
     if (fd >= 0 && (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_size <= 0 || (uint64_t)st.st_size > E200_TX_NAV_LIMIT)) {
         close(fd);
@@ -24,6 +25,8 @@ static inline int tx_nav_open(void)
     }
     return fd;
 }
+
+static inline int tx_nav_open(void) { return tx_nav_open_path(E200_TX_NAV_FILE); }
 
 static inline int tx_nav_compare(const void *a, const void *b)
 {

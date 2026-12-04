@@ -1,13 +1,14 @@
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
+#include "builtin-replay.h"
 #include "gnss_scene_wire.h"
 #include "static_scene.h"
 
 int main(int argc, char **argv)
 {
     assert(argc == 2 || argc == 3);
-    const gnss_gps_time recent = {2447, 63000};
+    const gnss_gps_time recent = {E200_REPLAY_GPS_WEEK, E200_REPLAY_GPS_TOW};
     const gnss_gps_time *epoch = argc == 3 ? &recent : NULL;
     const gnss_e200_web_waypoint route[] = {
         {30.8228226, 121.0071971, 120},

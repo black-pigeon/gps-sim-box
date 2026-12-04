@@ -63,6 +63,22 @@ int main(int argc,char **argv)
     memcpy(duplicate,text,first_length);memcpy(duplicate+first_length,text,(size_t)bytes+1);
     invalid_file(path,duplicate);free(duplicate);
     char *record=strchr(strstr(text,"END OF HEADER"),'\n')+1;
+    char *last=record;
+    for(unsigned row=0;row<7;++row) {last=strchr(last,'\n');assert(last);++last;}
+    const struct {const char *field;int known,week;double tow;} transmission_cases[]={
+        {"-18",1,2189,604782}, {"604818",1,2191,18}, {"0",1,2190,0},
+        {"",0,0,0}, {"9.99999999999E+08",0,0,0},
+    };
+    for(unsigned i=0;i<sizeof(transmission_cases)/sizeof(*transmission_cases);++i) {
+        char field[20];assert(snprintf(field,sizeof(field),"%19s",transmission_cases[i].field)==19);
+        memcpy(last+3,field,19);
+        FILE *file=fopen(path,"wb");assert(file && fputs(text,file)>=0 && !fclose(file));
+        gnss_rinex_table changed={0};assert(!gnss_rinex_read(path,&changed,&err));
+        const gnss_ephemeris *first=changed.records;
+        assert(first->has_transmission_time==transmission_cases[i].known);
+        assert(first->transmission.week==transmission_cases[i].week && first->transmission.tow==transmission_cases[i].tow);
+        gnss_rinex_free(&changed);
+    }
     char *orbit=strchr(record,'\n')+1;memcpy(orbit,"BAD",3);invalid_file(path,text);free(text);
     assert(!unlink(path));gnss_rinex_free(&table);assert(!table.records && !table.count);
     puts("PS RINEX, orbit, clock and propagation tests passed");return 0;
