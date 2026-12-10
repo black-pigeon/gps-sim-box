@@ -2,7 +2,7 @@
 
 httpd=/usr/lib/e200-gnss-web/httpd
 webroot=/usr/share/e200-gnss-web
-bind=192.168.3.122:8080
+bind=192.168.1.10:8080
 pid=/var/run/e200-gnss-web.pid
 supervisor=/usr/lib/e200-gnss-web/tx-supervisor
 tx_pid=/var/run/e200-gnss-tx.pid

@@ -4,7 +4,9 @@ const { readFileSync } = require('node:fs');
 const { runInNewContext } = require('node:vm');
 const { join } = require('node:path');
 
-const script = readFileSync(join(__dirname, '../firmware/board/e200/gnss-web/production/tx.js'), 'utf8');
+const production = join(__dirname, '../firmware/board/e200/gnss-web/production');
+const script = readFileSync(join(production, 'tx.js'), 'utf8');
+const i18n = readFileSync(join(production, 'i18n.js'), 'utf8');
 
 test('unlocked, missing, and stalled clock status is advisory while starting and stopping', async () => {
   const elements = new Map(), commands = [], timers = [];
@@ -21,8 +23,10 @@ test('unlocked, missing, and stalled clock status is advisory while starting and
   let tx = {state: 'idle', link_enabled: true, min_attenuation_mdb: 30000};
   let clock = {mode: '10mhz', reference: '10mhz', valid: false, locked: false, dac: null};
   const response = (data) => ({ok: true, json: async () => data});
-  runInNewContext(script, {
-    document: {getElementById: element}, AbortController,
+  runInNewContext(`${i18n}
+${script}`, {
+    document: {getElementById: element, documentElement: {}, querySelectorAll: () => []}, AbortController,
+    localStorage: {getItem: () => 'zh-CN'},
     mountE200SceneMap: () => ({render() {}, ready: () => true, readStatic: () => [31, 121, 0]}),
     fetch: async (path, options) => {
       if (path.endsWith('/nav')) return response({state: 'empty'});
@@ -55,7 +59,7 @@ test('unlocked, missing, and stalled clock status is advisory while starting and
   assert.equal(element('tx-start').disabled, false);
 });
 
-function sceneFixture(withLeaflet = true, board = {}) {
+function sceneFixture(withLeaflet = true, board = {}, settings = {language: 'zh-CN'}) {
   const elements = new Map();
   const element = (id) => {
     if (!elements.has(id)) elements.set(id, {value: '', children: [], handlers: {},
@@ -84,8 +88,11 @@ function sceneFixture(withLeaflet = true, board = {}) {
   const group = {layers: [], addTo() { return this; }, clearLayers() { this.layers = []; }};
   const tiles = {events: {}, on(event, fn) { this.events[event] = fn; return this; }, addTo() { return this; }};
   const response = (data) => ({ok: true, json: async () => data});
+  const doc = {getElementById: element, createElement: () => element(Symbol()), documentElement: {lang: 'en'},
+    querySelectorAll: () => []};
   const env = {
-    document: {getElementById: element, createElement: () => element(Symbol())}, AbortController,
+    document: doc, AbortController,
+    localStorage: {getItem: () => settings.language, setItem: (_, value) => { settings.language = value; }},
     fetch: async (path, options) => {
       if (path.endsWith('/nav')) return response({state: 'empty'});
       if (path.endsWith('/nav?b1i')) return response({state: board.b1iReady ? 'ready' : 'empty', auto_time: board.autoTime});
@@ -111,8 +118,8 @@ function sceneFixture(withLeaflet = true, board = {}) {
   };
   const folder = join(__dirname, '../firmware/board/e200/gnss-web/production');
   const mapScript = readFileSync(join(folder, 'scene-map.js'), 'utf8');
-  runInNewContext(`${mapScript}\n${script}`, env);
-  return {element, inputs, map, group, tiles, commands, timers, fits};
+  runInNewContext(`${i18n}\n${mapScript}\n${script}`, env);
+  return {element, inputs, map, group, tiles, commands, timers, fits, doc, settings};
 }
 
 const flush = () => new Promise(setImmediate);
@@ -340,4 +347,30 @@ test('an older status without waypoints does not invent a route or disable stop'
   board.tx = {...board.tx, waypoints: [[30, 121, 0], [30.005, 121, 10], [30.009, 121, 0]]};
   await timers.shift()();
   assert.equal(element('track-points').children.length, 3);
+});
+
+test('language switch updates a restored running route in place and saves the choice', async () => {
+  const board = {tx: {state: 'running', mode: 'track', signal: 'gps', continuous: true,
+    points: 2, waypoints: [[31, 121, 20], [31, 121.01, 20]], track_duration_s: 92,
+    run_id: '0123456789abcdef', link_enabled: true}};
+  const page = sceneFixture(true, board, {language: null});
+  await flush();
+  assert.equal(page.doc.documentElement.lang, 'en');
+  assert.match(page.element('tx-report').textContent, /FPGA confirmed transmission/);
+  assert.match(page.element('map-hint').textContent, /Stop transmission to edit/);
+  const language = page.element('ui-language');
+  language.value = 'zh-CN';
+  language.onchange();
+  assert.equal(page.doc.documentElement.lang, 'zh-CN');
+  assert.match(page.element('tx-report').textContent, /FPGA 已确认开始发送/);
+  assert.match(page.element('map-hint').textContent, /停止发送后可编辑/);
+  assert.equal(page.element('track-points').children.length, 2);
+  assert.equal(page.element('tx-stop').disabled, false);
+  assert.equal(page.fits.length, 1);
+  assert.deepEqual(page.commands, []);
+  assert.equal(page.settings.language, 'zh-CN');
+  const reloaded = sceneFixture(true, board, page.settings);
+  await flush();
+  assert.equal(reloaded.doc.documentElement.lang, 'zh-CN');
+  assert.match(reloaded.element('tx-report').textContent, /FPGA 已确认开始发送/);
 });

@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://tile.openstreetmap.org; connect-src 'self'; form-action 'none'; base-uri 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>E200 · GNSS 产测信号源</title>
+<title data-zh="E200 · GNSS 产测信号源">E200 · GNSS Production Test Source</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="./leaflet/leaflet.css">
 <style>
@@ -12,6 +12,8 @@
   body { margin: 0; background: #eef3f8; color: #162c44; font: 16px/1.55 system-ui, sans-serif; }
   main { width: min(100% - 2rem, 67rem); margin: clamp(1rem, 4vw, 2.5rem) auto; }
   h1 { margin: 0 0 .4rem; font-size: clamp(1.5rem, 5vw, 2rem); }
+  .page-header { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: baseline; justify-content: space-between; margin-bottom: .6rem; }
+  #ui-language { font: inherit; }
   p { margin: 0 0 1rem; }
   .note { color: #40536b; }
   form { padding: clamp(1rem, 4vw, 1.5rem); border-radius: .7rem; background: white; border: 1px solid #d3dfeb; }
@@ -57,84 +59,89 @@
 </head>
 <body>
 <main>
-  <h1>E200 · GNSS 产测信号源</h1>
+  <header class="page-header">
+  <h1 data-zh="E200 · GNSS 产测信号源">E200 · GNSS Production Test Source</h1>
+    <label for="ui-language"><span data-zh="语言">Language</span>
+      <select id="ui-language"><option value="en" lang="en">English</option><option value="zh-CN" lang="zh-CN">中文</option></select>
+    </label>
+  </header>
   <form id="scene">
-    <h2>场景</h2>
+    <h2 data-zh="场景">Scene</h2>
     <div class="scene-map-panel">
       <div class="map-toolbar">
         <div class="mode-picker">
-          <label for="tx-signal">制式</label>
-          <select id="tx-signal"><option value="gps">GPS L1 C/A</option><option value="b1i">北斗 B1I</option></select>
-          <label for="tx-mode">场景</label>
-          <select id="tx-mode"><option value="static">静态点</option><option value="track">地图轨迹</option></select>
+          <label for="tx-signal" data-zh="制式">Signal</label>
+          <select id="tx-signal"><option value="gps">GPS L1 C/A</option><option value="b1i" data-zh="北斗 B1I">BeiDou B1I</option></select>
+          <label for="tx-mode" data-zh="场景">Scene</label>
+          <select id="tx-mode"><option value="static" data-zh="静态点">Static point</option><option value="track" data-zh="地图轨迹">Route</option></select>
         </div>
-        <button type="button" id="map-center">定位到坐标或轨迹</button>
+        <button type="button" id="map-center" data-zh="定位到坐标或轨迹">Center on scene</button>
       </div>
-      <div id="scene-map" role="region" aria-label="WGS‑84 场景地图" aria-describedby="map-hint"></div>
+      <div id="scene-map" role="region" aria-label="WGS‑84 scene map" data-zh-label="WGS‑84 场景地图" aria-describedby="map-hint"></div>
       <p id="map-status" role="status" hidden></p>
-      <p class="note" id="map-hint">点击地图选择静态点，可拖动图钉微调坐标。</p>
+      <p class="note" id="map-hint" data-zh="点击地图选择静态点，可拖动图钉微调坐标。">Click the map to place a point, then drag the marker to adjust it.</p>
     </div>
     <div class="fields">
-      <label>纬度（°）<input name="lat" type="number" min="-90" max="90" step="any" placeholder="-90 至 90" required></label>
-      <label>经度（°）<input name="lon" type="number" min="-180" max="180" step="any" placeholder="-180 至 180" required></label>
-      <label>WGS‑84 椭球高（m）<input name="height_m" type="number" min="-500" max="100000" step="any" value="0" required></label>
-      <label>TX1 衰减（dB）<input name="attenuation_db" type="number" min="30" max="89.75" step="0.25" value="89.75" required></label>
+      <label><span data-zh="纬度（°）">Latitude (°)</span><input name="lat" type="number" min="-90" max="90" step="any" placeholder="-90 to 90" data-zh-placeholder="-90 至 90" required></label>
+      <label><span data-zh="经度（°）">Longitude (°)</span><input name="lon" type="number" min="-180" max="180" step="any" placeholder="-180 to 180" data-zh-placeholder="-180 至 180" required></label>
+      <label><span data-zh="WGS‑84 椭球高（m）">WGS‑84 ellipsoid height (m)</span><input name="height_m" type="number" min="-500" max="100000" step="any" value="0" required></label>
+      <label><span data-zh="TX1 衰减（dB）">TX1 attenuation (dB)</span><input name="attenuation_db" type="number" min="30" max="89.75" step="0.25" value="89.75" required></label>
     </div>
     <div id="track-panel" hidden>
-      <p class="note">按航段自动计算移动时间。总用时含起点停留 45 秒和末点预留 5 秒。到达末点后保持该位置。</p>
-      <div class="actions"><button type="button" id="track-add">添加输入坐标</button>
-        <button type="button" id="track-undo">撤销一点</button><button type="button" id="track-reset">清空轨迹</button></div>
+      <p class="note" data-zh="按航段自动计算移动时间。总用时含起点停留 45 秒和末点预留 5 秒。到达末点后保持该位置。">Route time is calculated from the segments and includes 45 seconds at the start and 5 seconds at the end. The final position is held after arrival.</p>
+      <div class="actions"><button type="button" id="track-add" data-zh="添加输入坐标">Add entered coordinates</button>
+        <button type="button" id="track-undo" data-zh="撤销一点">Undo last point</button><button type="button" id="track-reset" data-zh="清空轨迹">Clear route</button></div>
       <ol id="track-points"></ol>
       <p id="track-summary" aria-live="polite"></p>
     </div>
     <div id="gps-nav-panel">
-      <label for="tx-nav">广播星历</label>
-      <select id="tx-nav"><option value="recent">内置 GPS 星历 · 2026-12-02 01:05:00 UTC 回放</option></select>
-      <label id="nav-drop">拖入或选择 GPS RINEX 星历<input id="nav-upload" type="file"></label>
+      <label for="tx-nav" data-zh="广播星历">Broadcast ephemeris</label>
+      <select id="tx-nav"><option value="recent" data-zh="内置 GPS 星历 · 2026-12-02 01:05:00 UTC 回放">Built-in GPS ephemeris · Replay at 2026-12-02 01:05:00 UTC</option></select>
+      <label id="nav-drop"><span data-zh="拖入或选择 GPS RINEX 星历">Drop or choose a GPS RINEX navigation file</span><input id="nav-upload" type="file"></label>
       <p id="nav-report" aria-live="polite"></p>
     </div>
     <fieldset id="b1i-nav-panel" hidden>
-      <legend>北斗星历</legend>
-      <label>星历来源<select id="b1i-source"><option value="builtin">内置北斗星历 · 2026-12-02 01:05:00 UTC 回放</option><option value="upload">自定义上传</option></select></label>
+      <legend data-zh="北斗星历">BeiDou ephemeris</legend>
+      <label><span data-zh="星历来源">Ephemeris source</span><select id="b1i-source"><option value="builtin" data-zh="内置北斗星历 · 2026-12-02 01:05:00 UTC 回放">Built-in BeiDou ephemeris · Replay at 2026-12-02 01:05:00 UTC</option><option value="upload" data-zh="自定义上传">Upload a file</option></select></label>
       <div id="b1i-custom" hidden>
-        <label>北斗 RINEX 3 导航文件<input id="b1i-upload" type="file"></label>
-        <p class="note">文件须含 B1I D1 星历、BDSA/BDSB、BDUT 和完整闰秒数据。</p>
+        <label><span data-zh="北斗 RINEX 3 导航文件">BeiDou RINEX 3 navigation file</span><input id="b1i-upload" type="file"></label>
+        <p class="note" data-zh="文件须含 B1I D1 星历、BDSA/BDSB、BDUT 和完整闰秒数据。">The file must contain B1I D1 ephemerides, BDSA/BDSB, BDUT, and complete leap-second data.</p>
         <p id="b1i-upload-status" aria-live="polite"></p>
       </div>
       <p id="b1i-report" aria-live="polite"></p>
     </fieldset>
   </form>
   <section id="tx-card" aria-labelledby="tx-title">
-    <h2 id="tx-title">发送</h2>
-    <div class="actions"><button type="button" id="tx-start" disabled>开始发送</button><button type="button" id="tx-atten" disabled>应用 TX1 衰减</button><button type="button" id="tx-stop" disabled>停止发送</button></div>
-    <p id="tx-report" aria-live="polite">正在读取板端状态…</p>
+    <h2 id="tx-title" data-zh="发送">Transmission</h2>
+    <div class="actions"><button type="button" id="tx-start" disabled data-zh="开始发送">Start transmission</button><button type="button" id="tx-atten" disabled data-zh="应用 TX1 衰减">Apply TX1 attenuation</button><button type="button" id="tx-stop" disabled data-zh="停止发送">Stop transmission</button></div>
+    <p id="tx-report" aria-live="polite" data-zh="正在读取板端状态…">Reading device status…</p>
   </section>
   <section id="tx-board" aria-labelledby="tx-board-title">
-    <h2 id="tx-board-title">数字 PLL 与 DAC</h2>
+    <h2 id="tx-board-title" data-zh="数字 PLL 与 DAC">Digital PLL and DAC</h2>
     <dl>
-      <div><dt>外部参考 / 实测频偏</dt><dd id="tx-board-reference">—</dd></div>
-      <div><dt>时钟 DAC</dt><dd id="tx-board-dac">—</dd></div>
+      <div><dt data-zh="外部参考 / 实测频偏">External reference / measured frequency offset</dt><dd id="tx-board-reference">—</dd></div>
+      <div><dt data-zh="时钟 DAC">Clock DAC</dt><dd id="tx-board-dac">—</dd></div>
     </dl>
     <fieldset id="tx-clock-controls" hidden>
-      <legend>晶振控制</legend>
+      <legend data-zh="晶振控制">Oscillator control</legend>
       <div class="fields">
-        <label for="tx-clock-mode">模式<select id="tx-clock-mode">
-          <option value="manual">手动 DAC</option>
-          <option value="10mhz">外部参考 · 10 MHz</option>
-          <option value="pps">外部参考 · PPS</option>
+        <label for="tx-clock-mode"><span data-zh="模式">Mode</span><select id="tx-clock-mode">
+          <option value="manual" data-zh="手动 DAC">Manual DAC</option>
+          <option value="10mhz" data-zh="外部参考 · 10 MHz">External reference · 10 MHz</option>
+          <option value="pps" data-zh="外部参考 · PPS">External reference · PPS</option>
         </select></label>
-        <label for="tx-clock-dac" id="tx-clock-input" hidden>DAC 码值（0–65535）
-          <input type="number" id="tx-clock-dac" min="0" max="65535" step="1" required>
+        <label for="tx-clock-dac" id="tx-clock-input" hidden><span data-zh="DAC 码值（0–65535）">DAC code (0–65535)</span><input type="number" id="tx-clock-dac" min="0" max="65535" step="1" required>
         </label>
       </div>
-      <div class="actions"><button type="button" id="tx-clock-apply" disabled>应用时钟配置</button></div>
+      <div class="actions"><button type="button" id="tx-clock-apply" disabled data-zh="应用时钟配置">Apply clock settings</button></div>
     </fieldset>
-    <p id="tx-clock-report" role="status">正在读取时钟状态…</p>
-    <p class="note">时钟状态仅作提示。时钟配置在发送空闲时可用。</p>
+    <p id="tx-clock-report" role="status" data-zh="正在读取时钟状态…">Reading clock status…</p>
+    <p class="note" data-zh="时钟状态仅作提示。时钟配置在发送空闲时可用。">Clock status is advisory. Clock settings can be changed while transmission is idle.</p>
   </section>
 </main>
+<script src="./i18n.js?v=bilingual-1" defer></script>
 <script src="./leaflet/leaflet.js" defer></script>
-<script src="./scene-map.js" defer></script>
-<script src="./tx.js?v=default-nav-20261203" defer></script>
+<script src="./scene-map.js?v=bilingual-1" defer></script>
+<script src="./tx.js?v=bilingual-1" defer></script>
 </body>
 </html>

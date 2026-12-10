@@ -1,6 +1,7 @@
 'use strict';
 
 function mountE200SceneMap($, onChange) {
+  const t = E200Language.text;
   const inputs = $('scene').elements;
   const mode = $('tx-mode');
   const route = [];
@@ -12,6 +13,12 @@ function mountE200SceneMap($, onChange) {
   const markers = leaflet?.layerGroup().addTo(map);
   const mapStatus = $('map-status');
   let tileFailed = false;
+  function renderMapStatus() {
+    if (!map) mapStatus.textContent = t('The map could not load. Enter coordinates to edit the scene.',
+      '地图组件未加载。可通过坐标输入编辑场景。');
+    else if (tileFailed) mapStatus.textContent = t('The basemap is unavailable. Use the grid or enter coordinates directly.',
+      '街道底图暂不可用。仍可在网格上选点，或输入精确坐标。');
+  }
   if (map) {
     map.attributionControl?.setPrefix(false);
     leaflet.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
@@ -21,13 +28,13 @@ function mountE200SceneMap($, onChange) {
       .on('tileerror', () => {
         tileFailed = true;
         mapStatus.hidden = false;
-        mapStatus.textContent = '街道底图暂不可用。仍可在网格上选点，或输入精确坐标。';
+        renderMapStatus();
       }).on('load', () => { mapStatus.hidden = !tileFailed; }).addTo(map);
     leaflet.control?.scale({imperial: false}).addTo(map);
   } else {
     $('scene-map').hidden = true;
     mapStatus.hidden = false;
-    mapStatus.textContent = '地图组件未加载。可通过坐标输入编辑场景。';
+    renderMapStatus();
   }
 
   function validCoordinates() {
@@ -69,11 +76,12 @@ function mountE200SceneMap($, onChange) {
 
   function formatTime(seconds) {
     const hours = Math.floor(seconds / 3600), minutes = Math.floor(seconds / 60) % 60;
-    return `${hours ? `${hours} 小时 ` : ''}${minutes ? `${minutes} 分 ` : ''}${seconds % 60} 秒`;
+    return [hours && t(`${hours} h`, `${hours} 小时`), minutes && t(`${minutes} min`, `${minutes} 分`),
+      t(`${seconds % 60} s`, `${seconds % 60} 秒`)].filter(Boolean).join(' ');
   }
 
   function preflight() {
-    if (route.length < 2) return {ok: false, text: '请添加至少两个航点。'};
+    if (route.length < 2) return {ok: false, text: t("Add at least two waypoints.", '请添加至少两个航点。')};
     let previous = ecef(route[0]);
     let travel = 0, total = 0;
     for (const point of route.slice(1)) {
@@ -85,9 +93,11 @@ function mountE200SceneMap($, onChange) {
       total += metres;
       previous = position;
     }
-    if (!travel) return {ok: false, text: '航点都在同一位置，请移动至少一个航点。'};
-    const distance = total >= 1000 ? `${(total / 1000).toFixed(2)} 公里` : `${total.toFixed(1)} 米`;
-    return {ok: true, text: `全程 ${distance} · 实际移动 ${formatTime(travel)} · 预计总用时 ${formatTime(travel + 50)}`};
+    if (!travel) return {ok: false, text: t("All waypoints are at the same location. Move a waypoint.", '航点都在同一位置，请移动至少一个航点。')};
+    const distance = total >= 1000 ? `${(total / 1000).toFixed(2)} ${t('km', '公里')}` : `${total.toFixed(1)} ${t('m', '米')}`;
+    return {ok: true, text: t(
+      `Distance ${distance} · Moving time ${formatTime(travel)} · Estimated total ${formatTime(travel + 50)}`,
+      `全程 ${distance} · 实际移动 ${formatTime(travel)} · 预计总用时 ${formatTime(travel + 50)}`)};
   }
 
   function trackPositions() {
@@ -107,7 +117,8 @@ function mountE200SceneMap($, onChange) {
       if (points.length > 1) leaflet.polyline(points, {color: '#215a97', weight: 4, interactive: false}).addTo(markers);
       points.forEach((point, i) => {
         const icon = leaflet.divIcon({className: 'scene-pin', html: String(i + 1), iconSize: [28, 28], iconAnchor: [14, 14]});
-        const marker = leaflet.marker(point, {icon, draggable: !trackLocked, title: `航点 ${i + 1}`}).addTo(markers);
+        const marker = leaflet.marker(point, {icon, draggable: !trackLocked,
+          title: t(`Waypoint ${i + 1}`, `航点 ${i + 1}`)}).addTo(markers);
         marker.on('dragend', () => {
           if (trackLocked) return;
           route[i] = [...selectedPosition(marker.getLatLng()), route[i][2]];
@@ -116,7 +127,7 @@ function mountE200SceneMap($, onChange) {
       });
     } else if (validCoordinates()) {
       const position = displayPosition(inputs.lat.valueAsNumber, inputs.lon.valueAsNumber, map.getCenter().lng);
-      const marker = leaflet.marker(position, {draggable: true, title: '静态点', alt: '静态点'}).addTo(markers);
+      const marker = leaflet.marker(position, {draggable: true, title: t("Static point", '静态点'), alt: t("Static point", '静态点')}).addTo(markers);
       marker.on('dragend', () => putStatic(marker.getLatLng()));
     }
   }
@@ -132,8 +143,8 @@ function mountE200SceneMap($, onChange) {
     const isTrack = mode.value === 'track';
     $('track-panel').hidden = !isTrack;
     mode.disabled = inputs.lat.disabled = inputs.lon.disabled = inputs.height_m.disabled = trackLocked;
-    $('map-hint').textContent = trackLocked ? '正在显示板端轨迹，停止发送后可编辑。' :
-      isTrack ? '点击地图添加航点，可拖动图钉调整位置。' : '点击地图选择静态点，可拖动图钉微调坐标。';
+    $('map-hint').textContent = trackLocked ? t("Displaying the active device route. Stop transmission to edit.", '正在显示板端轨迹，停止发送后可编辑。') :
+      isTrack ? t("Click the map to add waypoints. Drag the markers to adjust them.", '点击地图添加航点，可拖动图钉调整位置。') : t("Click the map to place a point, then drag the marker to adjust it.", '点击地图选择静态点，可拖动图钉微调坐标。');
     $('map-center').disabled = !map || (!validCoordinates() && !(isTrack && route.length));
     $('track-add').disabled = trackLocked || route.length >= maxPoints;
     $('track-undo').disabled = $('track-reset').disabled = trackLocked || !route.length;
@@ -141,13 +152,14 @@ function mountE200SceneMap($, onChange) {
       const row = document.createElement('li'), coords = document.createElement('span'), remove = document.createElement('button');
       coords.textContent = `${lat.toFixed(7)}°, ${lon.toFixed(7)}° · ${height} m`;
       remove.type = 'button';
-      remove.textContent = '删除';
-      remove.setAttribute?.('aria-label', `删除航点 ${i + 1}`);
+      remove.textContent = t("Remove", '删除');
+      remove.setAttribute?.('aria-label', t(`Remove waypoint ${i + 1}`, `删除航点 ${i + 1}`));
       remove.disabled = trackLocked;
       remove.onclick = () => { if (!trackLocked) { route.splice(i, 1); render(); } };
       row.append(coords, remove);
       return row;
     }));
+    renderMapStatus();
     renderMap();
     renderSummary();
   }

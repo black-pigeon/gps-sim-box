@@ -44,6 +44,7 @@ B1I_TEST_NAV = DATA + 'b1i-bench.nav'
 WEB = 'usr/lib/e200-gnss-web/'
 WWW = 'usr/share/e200-gnss-web/'
 SOURCE = FIRMWARE / 'board/e200/gnss-web/production'
+WEB_SCRIPTS = ('i18n.js', 'scene-map.js', 'tx.js')
 
 
 def default_ephemerides(b1i):
@@ -122,34 +123,46 @@ def include_default_ephemerides(entries, replacements, added, b1i):
             added[name] = (mode, contents)
 
 
+def production_network(entries):
+    files = {'etc/network/interfaces': (SOURCE / 'interfaces').read_bytes()}
+    if 'etc/init.d/S50dropbear' in entries:
+        dropbear = (FIRMWARE / 'board/e200/buildroot/S50dropbear').read_bytes()
+        files['etc/init.d/S50dropbear'] = dropbear.replace(b'192.168.3.122:22', b'192.168.1.10:22')
+    return files
+
+
 def pack_rootfs(base, arm, b1i=False):
     raw = gzip.decompress(read_pinned(base, BASE_HASH))
     added = {WEB + 'clock-service': (stat.S_IFREG | 0o755, read_arm(arm / 'app/ps/e200-web-clock-service')),
              WWW + 'leaflet': (stat.S_IFDIR | 0o755, b''),
              WWW + 'leaflet/images': (stat.S_IFDIR | 0o755, b'')}
-    assets = ('tx.js', 'scene-map.js', 'leaflet/LICENSE', 'leaflet/leaflet.js', 'leaflet/leaflet.css',
+    assets = (*WEB_SCRIPTS, 'leaflet/LICENSE', 'leaflet/leaflet.js', 'leaflet/leaflet.css',
               'leaflet/images/layers.png', 'leaflet/images/layers-2x.png', 'leaflet/images/marker-icon.png',
               'leaflet/images/marker-icon-2x.png', 'leaflet/images/marker-shadow.png')
     added.update({WWW + path: (stat.S_IFREG | 0o644, (SOURCE / path).read_bytes()) for path in assets})
     entries = {name: entry for name, *entry in rootfs._entries(raw)}
     replacements = web_payload(arm)
+    replacements.update(production_network(entries))
     include_default_ephemerides(entries, replacements, added, b1i)
     return overlay_rootfs(raw, replacements, added)
 
 
 def refresh_dual_rootfs(base, arm, base_hash):
-    """Update an audited, deployed dual-mode image without changing board settings."""
+    """Update an audited dual-mode image with the current web and network defaults."""
     raw = gzip.decompress(read_pinned(base, base_hash))
     entries = {name: entry for name, *entry in rootfs._entries(raw)}
-    # Keep the known, board-specific boot image intact except for the web/TX
-    # executables, browser scripts and the ephemeris data.
     targets = (WEB + 'e200-lvds-check', WEB + 'tx-supervisor', WWW + 'cgi-bin/tx',
-               WWW + 'cgi-bin/nav', WWW + 'index.html')
+               WWW + 'cgi-bin/nav', WWW + 'index.html', 'etc/init.d/S60e200-gnss-web')
     payload = web_payload(arm)
     replacements = {name: payload[name] for name in targets}
-    for name in ('tx.js', 'scene-map.js'):
-        replacements[WWW + name] = (SOURCE / name).read_bytes()
+    replacements.update(production_network(entries))
     added = {}
+    for name in WEB_SCRIPTS:
+        path, contents = WWW + name, (SOURCE / name).read_bytes()
+        if path in entries:
+            replacements[path] = contents
+        else:
+            added[path] = (stat.S_IFREG | 0o644, contents)
     include_default_ephemerides(entries, replacements, added, True)
     removed = [name for name in (B1I_TEST_NAV, B1I_OLD_GPS_NAV) if name in entries]
     return overlay_rootfs(raw, replacements, added, removed)
