@@ -10,7 +10,7 @@
       "url": "https://github.com/osqzss/gps-sdr-sim",
       "git_commit": "28ca29a6719475195e3aabd5930c4ed02d67190f",
       "license": "MIT",
-      "purpose": "Independent algorithm reference and archived navigation fixture; not linked into firmware."
+      "purpose": "Archived navigation fixture for E200 firmware regression tests."
     },
     "multi-sdr-gps-sim": {
       "url": "https://github.com/Mictronics/multi-sdr-gps-sim.git",
@@ -270,18 +270,6 @@
       "path": "reference/gps-sdr-sim/brdc0010.22n",
       "sha256": "7db04513dd2d0e13c0ee20cb4eaa8f71e5a28ab58b65c9b5b789f86eeab436cd",
       "source": "brdc0010.22n",
-      "origin": "gps-sdr-sim"
-    },
-    {
-      "path": "reference/gps-sdr-sim/gpssim.c",
-      "sha256": "e1707b112d9f5291b06b95ab5af17e1b83c9399e35ccb968467db4f282437b24",
-      "source": "gpssim.c",
-      "origin": "gps-sdr-sim"
-    },
-    {
-      "path": "reference/gps-sdr-sim/gpssim.h",
-      "sha256": "093c341c6045bbfacc70df20ef7dc0f1a63e88741606808b44fe7463f2862fe4",
-      "source": "gpssim.h",
       "origin": "gps-sdr-sim"
     },
     {

@@ -23,3 +23,7 @@ The built-in GPS and BeiDou files use the same historical UTC replay start. Rout
 ## FPGA bitstream
 
 Download the [E200 GPS L1 C/A and BeiDou B1I bitstream](firmware/releases/e200-gps-production/bitstream/e200_gnss_dual_b1i_20261203.bit) and its [SHA-256 checksum](firmware/releases/e200-gps-production/bitstream/SHA256SUMS). A complete boot setup also requires the E200 software boot files.
+
+## Repository contents
+
+`app/` contains the firmware software, `firmware/` contains E200 board files, the web console, and release packaging, and `tests/` contains regression tests. `tools/ublox/` contains host-side serial tools for receiver testing. The FPGA project is not part of this repository.

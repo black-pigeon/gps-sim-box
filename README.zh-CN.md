@@ -23,3 +23,7 @@ E200 支持 GPS L1 C/A 和北斗 B1I，每次只选择一种制式，用于 GNSS
 ## FPGA 位流
 
 下载 [E200 GPS L1 C/A 和北斗 B1I 位流](firmware/releases/e200-gps-production/bitstream/e200_gnss_dual_b1i_20261203.bit)及其 [SHA-256 校验文件](firmware/releases/e200-gps-production/bitstream/SHA256SUMS)。完整启动还需要 E200 的软件启动文件。
+
+## 仓库内容
+
+`app/` 存放固件软件源码，`firmware/` 存放 E200 板级文件、网页控制台和发布打包脚本，`tests/` 存放回归测试。`tools/ublox/` 存放用于接收机测试的上位机串口工具。仓库不包含 FPGA 工程源码。

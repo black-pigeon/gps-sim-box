@@ -35,8 +35,6 @@ __pycache__/
 .Xil/
 /xelab.log
 /xelab.pb
-*.asv
-matlab_crash_dump.*
 
 # Detailed project notes remain local; the public overview is the root README.
 /docs/
